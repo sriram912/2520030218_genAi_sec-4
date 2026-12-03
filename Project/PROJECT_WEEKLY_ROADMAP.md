@@ -1,4 +1,4 @@
-# GreenCampus – Capstone Project Development Roadmap & Weekly Schedule
+# GreenCampus – Capstone Project Development Roadmap & 7-Part Weekly Schedule
 
 **Repository:** `2520030218_genAi_sec-4`  
 **Project Folder:** `Project/`  
@@ -11,9 +11,9 @@
 
 ---
 
-## 📅 Weekly Milestone Schedule & Implementation Plan
+## 📅 7-Part Weekly Milestone Schedule
 
-### ✅ Week 1 (Current Initial Commit): Frontend Foundations, 3D Landing Experience & System Architecture
+### ✅ Part 1: Frontend Part 1 – Core Foundation & 3D Landing Experience
 - **Deliverables:**
   - Modern TypeScript, Vite, React 19, and TailwindCSS application scaffolding.
   - Core navigation layouts (`Layout.tsx`, `Navbar.tsx`, `Sidebar.tsx`).
@@ -21,7 +21,7 @@
   - Interactive 3D Landing Page featuring rotating 3D Earth (`Earth3D.tsx`), miniature 3D campus model (`CampusModel3D.tsx`), solar panels, wind turbines, and live sustainability metrics.
   - Complete TypeScript domain models (`src/types/index.ts`) and API client abstractions (`src/utils/api.ts`).
 
-### ✅ Week 2 (Current Commit): Frontend Part 2 – Complete Operational Modules & Dedicated 3D Scenes
+### ✅ Part 2: Frontend Part 2 – Complete Operational Modules & Dedicated 3D Scenes
 - **Deliverables:**
   - Executive Dashboard with 3D Digital Twin Nexus (`DashboardTwin3D.tsx`) and 4 orbiting metric nodes.
   - Interactive 3D Campus Explorer (`CampusExplorerPage.tsx`) with 4 telemetry overlay modes and 2D fallback.
@@ -32,35 +32,34 @@
   - Institutional Compliance Reports (`ReportsPage.tsx`) with 3D Holographic Audit Dossier (`ReportBinder3D.tsx`).
   - System Infrastructure & Settings (`SettingsPage.tsx`) with 3D Spatial Server Node (`ServerNode3D.tsx`).
 
-### ⏳ Week 3: Interactive 3D Campus Explorer & Environmental Telemetry
+### ✅ Part 3 (Current Commit): MySQL 8.0 Database Schema, Seed Data & Migration Runner
 - **Deliverables:**
-  - Full-scale isometric 3D campus digital twin with 360° rotate, zoom, and pan controls.
-  - 4 Environmental Intelligence shader overlay modes:
-    - Default architectural view
-    - Carbon Intensity Heatmap (red/amber/green)
-    - Sustainability Eco-Score Mode
-    - Stale / Missing Telemetry Diagnostic Mode
-  - High-contrast, accessible 2D floorplan fallback view.
+  - Normalized MySQL 8.0 relational schema (`database/schema.sql`) with foreign keys and performance indexes.
+  - Realistic institutional baseline seed dataset (`database/seed.sql`) covering campus buildings, telemetry logs, targets, and scenario benchmarks.
+  - Automated Node.js schema migration runner (`database/migrate.js`) and database setup guide (`database/README.md`).
+  - Safe environment configuration template (`server/.env.example`) without hardcoded secrets.
 
-### ⏳ Week 4: Campus Impact Calculator & 3D Stream Visualizers
+### ⏳ Part 4: MySQL Connection Pooling & Persistence Abstraction Layer
 - **Deliverables:**
-  - Scope 1, Scope 2, and Scope 3 input streams with validation.
-  - 3D High-Voltage Substation (`EnergyGrid3D.tsx`) reacting dynamically to entered kWh.
-  - 3D Campus Transit Fleet (`TransitFleet3D.tsx`) featuring electric shuttle dynamics and exhaust particle plumes.
-  - 3D Materials Recovery Bins (`WasteSegregation3D.tsx`) with circular recovery loops.
-  - 3D Volumetric Carbon Vortex (`CarbonSphere3D.tsx`) displaying audited Scope rings and avoided emission credit halos.
+  - Reusable MySQL 8.0 connection pool (`server/mysql_pool.js`) with transaction support and graceful error recovery.
+  - Normalized async data access layer (`server/db_mysql.js`) and resilient fallback persistence store (`server/db.js`).
+  - Backend dependency manifests (`server/package.json`, `server/pnpm-workspace.yaml`, `server/pnpm-lock.yaml`).
 
-### ⏳ Week 5: Impact Lab – What-If Decarbonization Simulator & Scenario Comparison
+### ⏳ Part 5: Backend Express Core, JWT Authentication & Deterministic Carbon Engine
 - **Deliverables:**
-  - Interactive What-If simulation engine with live percentage reduction sliders.
-  - Real-time 3D campus luminescence and green halo visual feedback.
-  - Multi-scenario comparative evaluation matrix (Scenario A: Solar Retrofit, Scenario B: Fleet EV, Scenario C: Zero-Waste, Scenario D: Masterplan).
-  - 3D Spatial Roadmap Visualizer (`ScenarioComparison3D.tsx`) displaying physical infrastructure retrofits.
+  - Core Express.js API server setup (`server/server.js`) and genuine MySQL health check (`GET /api/health/database`).
+  - JWT user authentication (`register`, `login`, `profile`) and building/activity CRUD endpoints.
+  - Multi-regional emission factor profiles (`US_EGRID`, `UK_DEFRA`, `EU_AVERAGE`, `INDIA_CEA`, `GLOBAL_DEFAULT`).
+  - Deterministic EPA/DEFRA/WARM carbon footprint calculation engine (`POST /api/calculate/impact`).
 
-### ⏳ Week 6: Google Gemini AI Advisor, Compliance Reporting & MySQL 8.0 Backend
+### ⏳ Part 6: Google Gemini AI Grounded Router, What-If Simulator & Analytics
 - **Deliverables:**
-  - Google Gemini Generative AI conversational assistant grounded in campus database telemetry.
-  - 3D Synaptic Neural Orb (`AIOrb3D.tsx`) with real-time reasoning animation states.
-  - Institutional GHG Protocol & ISO 14064 Compliance Dossier (`ReportBinder3D.tsx`) with JSON data export and printable PDF styling.
-  - High-density 3D Database Cluster Node (`ServerNode3D.tsx`) with live MySQL connection pool latency probes.
-  - Production Node/Express API server, normalized MySQL 8.0 schema, and automated E2E test verification suite.
+  - Google Gemini Generative AI integration (`gemini-flash-lite-latest`) grounded in live campus telemetry.
+  - Conversational AI assistant (`POST /api/ai/chat`), executive intelligence briefings (`GET /api/ai/briefing`), and automated recommendation engine.
+  - What-If scenario simulation endpoints, facility anomaly detection, and Energy Use Intensity (EUI) building rankings.
+
+### ⏳ Part 7: End-to-End Integration Testing, Audit & Architecture Documentation
+- **Deliverables:**
+  - 12-point automated end-to-end verification suite (`server/test_e2e.mjs`).
+  - Full system architecture documentation (`docs/GREENCAMPUS_ARCHITECTURE.md`), codebase audit (`docs/GREENCAMPUS_AUDIT.md`), and verification report (`docs/GREENCAMPUS_TEST_REPORT.md`).
+  - Updated project root documentation (`README.md`).
