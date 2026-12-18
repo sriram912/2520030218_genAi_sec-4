@@ -39,13 +39,13 @@
   - Automated Node.js schema migration runner (`database/migrate.js`) and database setup guide (`database/README.md`).
   - Safe environment configuration template (`server/.env.example`) without hardcoded secrets.
 
-### ✅ Part 4 (Current Commit): MySQL Connection Pooling & Persistence Abstraction Layer
+### ✅ Part 4: MySQL Connection Pooling & Persistence Abstraction Layer
 - **Deliverables:**
   - Reusable MySQL 8.0 connection pool (`server/mysql_pool.js`) with transaction support and graceful error recovery.
   - Normalized async data access layer (`server/db_mysql.js`) and resilient fallback persistence store (`server/db.js`).
   - Backend dependency manifests (`server/package.json`, `server/pnpm-workspace.yaml`, `server/pnpm-lock.yaml`).
 
-### ⏳ Part 5: Backend Express Core, JWT Authentication & Deterministic Carbon Engine
+### ✅ Part 5 (Current Commit): Backend Express Core, JWT Authentication & Deterministic Carbon Engine
 - **Deliverables:**
   - Core Express.js API server setup (`server/server.js`) and genuine MySQL health check (`GET /api/health/database`).
   - JWT user authentication (`register`, `login`, `profile`) and building/activity CRUD endpoints.
