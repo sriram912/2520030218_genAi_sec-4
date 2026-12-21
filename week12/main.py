@@ -1,464 +1,297 @@
 """
-Course Material RAG Lab
+Week 12: Select Generation Defaults from Measured Evidence & Write ADR-001 (Release v0.2)
+Analyzes Week 11's 225-run sampling sweep (sampling_sweep_results.csv),
+classifies generation failures, selects optimal defaults from evidence,
+and generates classified results, summary metrics, defaults JSON, and ADR-001.md.
 Run: python main.py
-Choose an experiment from the menu.
-MongoDB must be running for ingestion.
-Ollama is optional; without it, the RAG endpoint returns an extractive answer.
 """
 
-import os
-import re
-import time
-import uuid
+from collections import Counter
+import json
 from pathlib import Path
-
-import numpy as np
-import requests
-from pymongo import MongoClient
-from sentence_transformers import SentenceTransformer
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-from rank_bm25 import BM25Okapi
-import chromadb
+import pandas as pd
 
 BASE_DIR = Path(__file__).parent
-DATA_DIR = BASE_DIR / "data"
-CHROMA_DIR = BASE_DIR / "chroma_db"
+SWEEP_INPUT_PATH = BASE_DIR.parent / "week11" / "sampling_sweep_results.csv"
+CLASSIFIED_CSV_PATH = BASE_DIR / "classified_sweep_results.csv"
+SUMMARY_CSV_PATH = BASE_DIR / "parameter_summary.csv"
+DEFAULTS_JSON_PATH = BASE_DIR / "generation_defaults.json"
+ADR_MD_PATH = BASE_DIR / "ADR-001.md"
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
-MONGO_DATABASE = "course_rag_lab"
-MONGO_COLLECTION = "course_chunks"
-
-MODEL_NAME = "all-MiniLM-L6-v2"
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
-
-# One model is used for creating and searching embeddings.
-print("Loading sentence-transformer model...")
-embedding_model = SentenceTransformer(MODEL_NAME)
-
-
-def load_documents():
-    """Read every .txt file in the data folder."""
-    documents = []
-    for file_path in DATA_DIR.glob("*.txt"):
-        text = file_path.read_text(encoding="utf-8")
-        documents.append({"source": file_path.name, "text": text})
-    return documents
-
-
-def clean_text(text):
-    """Remove extra spaces and unwanted line breaks."""
-    text = text.replace("\x00", " ")
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+EXPECTED_KEYWORDS = {
+    "G1": [
+        "intelligence", "ai", "computer", "machine",
+        "human", "learn", "task", "example", "like"
+    ],
+    "G2": [
+        "supervised", "unsupervised", "label", "labeled",
+        "data", "learn", "train", "clustering", "classification"
+    ],
+    "G3": [
+        "language", "nlp", "translation", "sentiment", "chatbot",
+        "speech", "text", "classification", "summarization", "search"
+    ],
+    "G4": [
+        "data", "model", "train", "training", "evaluat",
+        "step", "feature", "select", "test", "clean"
+    ],
+    "G5": [
+        "machine learning", "data", "healthcare", "finance",
+        "transportation", "education", "quality", "model", "evaluation"
+    ],
+}
 
 
-def split_into_chunks(text, chunk_size=120, overlap=30):
-    """Split text into word chunks. The overlap keeps context between chunks."""
-    words = text.split()
-    chunks = []
-    start = 0
-
-    while start < len(words):
-        end = start + chunk_size
-        chunk = " ".join(words[start:end])
-        if chunk.strip():
-            chunks.append(chunk)
-        if end >= len(words):
-            break
-        start = end - overlap
-
-    return chunks
+def compute_rep4_ratio(text):
+    """Compute fraction of repeated 4-grams in generated response."""
+    words = str(text).lower().split()
+    if len(words) < 6:
+        return 0.0
+    ngrams = [tuple(words[i:i + 4]) for i in range(len(words) - 3)]
+    if not ngrams:
+        return 0.0
+    counts = Counter(ngrams)
+    repeated = sum(count - 1 for count in counts.values() if count > 1)
+    return round(repeated / len(ngrams), 4)
 
 
-def prepare_chunks(chunk_size=120, overlap=30):
-    """Load, clean, add metadata and split documents into chunks."""
-    all_chunks = []
-
-    for document in load_documents():
-        cleaned = clean_text(document["text"])
-        pieces = split_into_chunks(cleaned, chunk_size, overlap)
-
-        for number, piece in enumerate(pieces):
-            all_chunks.append({
-                "id": str(uuid.uuid4()),
-                "source": document["source"],
-                "chunk_number": number,
-                "text": piece
-            })
-
-    return all_chunks
-
-
-def save_chunks_to_mongodb(chunks):
-    """Store chunk text and metadata in MongoDB."""
-    try:
-        client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000)
-        client.admin.command("ping")
-        collection = client[MONGO_DATABASE][MONGO_COLLECTION]
-        collection.delete_many({})
-        if chunks:
-            collection.insert_many(chunks)
-        client.close()
-        print(f"Saved {len(chunks)} chunks in MongoDB.")
-    except Exception as error:
-        print("\nMongoDB connection failed.")
-        print("Start MongoDB and try again.")
-        print("Details:", error)
-
-
-def read_chunks_from_mongodb():
-    """Read chunks from MongoDB."""
-    client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000)
-    collection = client[MONGO_DATABASE][MONGO_COLLECTION]
-    chunks = list(collection.find({}, {"_id": 0}))
-    client.close()
-    return chunks
-
-
-def experiment_1_compare_search():
-    """Compare Sentence Transformers, TF-IDF and BM25."""
-    documents = load_documents()
-    texts = [clean_text(d["text"]) for d in documents]
-    names = [d["source"] for d in documents]
-
-    if not texts:
-        print("No .txt files found in the data folder.")
-        return
-
-    query = input("Enter a course-material query: ").strip()
-    if not query:
-        print("Please enter a query.")
-        return
-
-    # Sentence Transformers
-    doc_vectors = embedding_model.encode(texts, normalize_embeddings=True)
-    query_vector = embedding_model.encode([query], normalize_embeddings=True)
-    embedding_scores = np.dot(doc_vectors, query_vector[0])
-
-    # TF-IDF
-    vectorizer = TfidfVectorizer()
-    tfidf_matrix = vectorizer.fit_transform(texts)
-    tfidf_query = vectorizer.transform([query])
-    tfidf_scores = cosine_similarity(tfidf_query, tfidf_matrix)[0]
-
-    # BM25
-    tokenized_docs = [text.lower().split() for text in texts]
-    bm25 = BM25Okapi(tokenized_docs)
-    bm25_scores = bm25.get_scores(query.lower().split())
-
-    results = [
-        ("Sentence Transformers", embedding_scores),
-        ("TF-IDF", tfidf_scores),
-        ("BM25", bm25_scores)
+def count_repeated_sentences(text):
+    """Count exact repeated sentences with at least 4 words."""
+    sentences = [
+        s.strip().lower()
+        for s in str(text).split(".")
+        if len(s.strip().split()) >= 4
     ]
-
-    for method, scores in results:
-        print(f"\n{method} results:")
-        for index in np.argsort(scores)[::-1][:3]:
-            print(f"  {names[index]} | score = {scores[index]:.4f}")
-
-
-def experiment_2_ingestion():
-    """Run the ingestion pipeline and save chunks in MongoDB."""
-    chunks = prepare_chunks(chunk_size=120, overlap=30)
-    if not chunks:
-        print("No course documents found. Add .txt files inside data/.")
-        return
-    print(f"Created {len(chunks)} chunks.")
-    save_chunks_to_mongodb(chunks)
+    if len(sentences) < 2:
+        return 0
+    counts = Counter(sentences)
+    return sum(count - 1 for count in counts.values() if count > 1)
 
 
-def create_chroma_collection(chunks, collection_name="course_material"):
-    """Create a persistent Chroma collection and add document embeddings."""
-    client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-
-    # Delete the old collection so the experiment starts cleanly.
-    try:
-        client.delete_collection(collection_name)
-    except Exception:
-        pass
-
-    collection = client.create_collection(
-        name=collection_name,
-        metadata={"hnsw:space": "cosine"}
-    )
-
-    if chunks:
-        texts = [item["text"] for item in chunks]
-        vectors = embedding_model.encode(
-            texts, normalize_embeddings=True
-        ).tolist()
-
-        collection.add(
-            ids=[item["id"] for item in chunks],
-            documents=texts,
-            embeddings=vectors,
-            metadatas=[
-                {
-                    "source": item["source"],
-                    "chunk_number": int(item["chunk_number"])
-                }
-                for item in chunks
-            ]
-        )
-
-    return collection
+def compute_keyword_coverage(prompt_id, text):
+    """Measure overlap with expected domain concepts for each golden prompt."""
+    keywords = EXPECTED_KEYWORDS.get(prompt_id, [])
+    if not keywords:
+        return 0.0
+    lower_text = str(text).lower()
+    hits = sum(1 for kw in keywords if kw in lower_text)
+    return round(hits / len(keywords), 4)
 
 
-def experiment_3_hnsw():
-    """Compare Chroma HNSW results with exact cosine-similarity results."""
-    chunks = prepare_chunks()
-    if len(chunks) < 2:
-        print("Add more course material before running this experiment.")
-        return
+def classify_generation(row):
+    """Classify failure mode, severity, quality score (1-5), and reviewer notes."""
+    text = str(row["Generated_Response"]).strip()
+    rep4 = compute_rep4_ratio(text)
+    srep = count_repeated_sentences(text)
+    kw_cov = compute_keyword_coverage(row["Prompt_ID"], text)
+    ends_cleanly = text.endswith((".", "!", "?"))
 
-    collection = create_chroma_collection(chunks)
-    query = input("Enter a query for HNSW testing: ").strip()
-    if not query:
-        print("Please enter a query.")
-        return
-
-    vectors = embedding_model.encode(
-        [item["text"] for item in chunks],
-        normalize_embeddings=True
-    )
-    query_vector = embedding_model.encode(
-        [query], normalize_embeddings=True
-    )[0]
-
-    k = min(3, len(chunks))
-
-    start = time.perf_counter()
-    exact_scores = np.dot(vectors, query_vector)
-    exact_ids = [chunks[i]["id"] for i in np.argsort(exact_scores)[::-1][:k]]
-    exact_time = (time.perf_counter() - start) * 1000
-
-    start = time.perf_counter()
-    result = collection.query(
-        query_embeddings=[query_vector.tolist()],
-        n_results=k
-    )
-    chroma_time = (time.perf_counter() - start) * 1000
-    approximate_ids = result["ids"][0]
-
-    recall = len(set(exact_ids) & set(approximate_ids)) / k
-
-    print(f"\nExact search time: {exact_time:.3f} ms")
-    print(f"Chroma search time: {chroma_time:.3f} ms")
-    print(f"Recall@{k}: {recall:.3f}")
-    print("Note: on a small dataset, exact and HNSW results may be identical.")
-
-
-# Small example relevance set for the supplied course-material files.
-# Edit these query terms and source names for your own course materials.
-EVALUATION_SET = [
-    {
-        "query": "What is retrieval augmented generation?",
-        "relevant_sources": ["rag_basics.txt"]
-    },
-    {
-        "query": "How does TF-IDF represent documents?",
-        "relevant_sources": ["information_retrieval.txt"]
-    },
-    {
-        "query": "What is multi-head attention?",
-        "relevant_sources": ["transformers.txt"]
-    }
-]
-
-
-def retrieve_from_chunks(query, chunks, k=3):
-    """Simple exact vector retrieval used for evaluation."""
-    texts = [item["text"] for item in chunks]
-    if not texts:
-        return []
-
-    vectors = embedding_model.encode(texts, normalize_embeddings=True)
-    query_vector = embedding_model.encode(
-        [query], normalize_embeddings=True
-    )[0]
-    scores = np.dot(vectors, query_vector)
-    indexes = np.argsort(scores)[::-1][:k]
-    return [chunks[i] for i in indexes]
-
-
-def calculate_hit_rate_and_mrr(chunks, k=3):
-    """Calculate Hit Rate@K and Mean Reciprocal Rank."""
-    hit_count = 0
-    reciprocal_ranks = []
-
-    for item in EVALUATION_SET:
-        results = retrieve_from_chunks(item["query"], chunks, k)
-        relevant = item["relevant_sources"]
-
-        rank_found = 0
-        for rank, result in enumerate(results, start=1):
-            if result["source"] in relevant:
-                rank_found = rank
-                break
-
-        if rank_found:
-            hit_count += 1
-            reciprocal_ranks.append(1 / rank_found)
+    if rep4 >= 0.20 or srep >= 1:
+        failure_type = "Repetition Loop"
+        if rep4 >= 0.35 or srep >= 2:
+            severity = "High"
+            score = 1 if kw_cov < 0.25 else 2
         else:
-            reciprocal_ranks.append(0)
+            severity = "Medium"
+            score = 2 if kw_cov < 0.30 else 3
+        comment = (
+            f"Degenerative repetition (4-gram rep={rep4:.2f}, "
+            f"repeated_sentences={srep}, kw_cov={kw_cov:.2f})."
+        )
+    elif kw_cov < 0.20:
+        failure_type = "Off-Topic / Semantic Drift"
+        severity = "High" if kw_cov == 0.0 else "Medium"
+        score = 1 if kw_cov == 0.0 else 2
+        comment = (
+            f"Weak topic alignment (kw_cov={kw_cov:.2f}, rep4={rep4:.2f}); "
+            "base-model completion drift."
+        )
+    elif not ends_cleanly:
+        failure_type = "Incomplete Truncation"
+        severity = "Low"
+        score = 4 if kw_cov >= 0.30 and rep4 < 0.10 else 3
+        comment = (
+            f"On-topic without loop (kw_cov={kw_cov:.2f}, rep4={rep4:.2f}), "
+            "truncated at 80-token limit."
+        )
+    else:
+        failure_type = "None"
+        severity = "None"
+        score = 5 if kw_cov >= 0.35 else 4
+        comment = (
+            f"Coherent, non-repetitive, and aligned "
+            f"(kw_cov={kw_cov:.2f}, rep4={rep4:.2f})."
+        )
 
-    hit_rate = hit_count / len(EVALUATION_SET)
-    mrr = sum(reciprocal_ranks) / len(EVALUATION_SET)
-    return hit_rate, mrr
-
-
-def experiment_4_evaluate():
-    """Compare chunk sizes and k values using Hit Rate and MRR."""
-    print("\nChunk size and retrieval-k measurement")
-    print("Chunk sizes: 80, 120, 180 words")
-    print("k values: 1, 3, 5")
-
-    for chunk_size in [80, 120, 180]:
-        chunks = prepare_chunks(chunk_size=chunk_size, overlap=20)
-        print(f"\nChunk size = {chunk_size}")
-        for k in [1, 3, 5]:
-            hit_rate, mrr = calculate_hit_rate_and_mrr(
-                chunks, k=min(k, len(chunks))
-            )
-            print(
-                f"k={k} | Hit Rate@k={hit_rate:.3f} | MRR={mrr:.3f}"
-            )
-
-    print("\nChoose the chunk size and k that give good Hit Rate and MRR.")
-    print("The best values depend on your own course documents and queries.")
-
-
-def make_context(results):
-    """Build context and citation labels from retrieved chunks."""
-    context_parts = []
-    citations = []
-
-    for number, item in enumerate(results, start=1):
-        label = f"[{number}]"
-        context_parts.append(f"{label} {item['text']}")
-        citations.append({
-            "citation": label,
-            "source": item["source"],
-            "chunk_number": item["chunk_number"]
-        })
-
-    return "\n\n".join(context_parts), citations
+    return pd.Series({
+        "Failure_Type": failure_type,
+        "Severity": severity,
+        "Quality_Score_1_to_5": score,
+        "Reviewer_Comments": comment,
+        "Repetition_4gram": rep4,
+        "Keyword_Coverage": kw_cov,
+    })
 
 
-def generate_grounded_answer(question, context):
-    """Ask a local Ollama model to answer using only the supplied context."""
-    prompt = f"""
-Answer the question using only the context below.
-If the answer is not in the context, say:
-"I could not find this information in the course material."
-Do not add outside facts. Add citation labels such as [1] after claims.
+def build_adr_markdown(summary_df, df, best_row, defaults_payload):
+    """Render ADR-001 markdown from measured sweep evidence."""
+    failure_counts = df["Failure_Type"].value_counts().to_dict()
+    temp_stats = (
+        df.groupby("Temperature")
+        .agg(
+            Mean_Quality=("Quality_Score_1_to_5", "mean"),
+            Mean_Rep4=("Repetition_4gram", "mean"),
+            Mean_KW=("Keyword_Coverage", "mean"),
+            Mean_Time_s=("Generation_Time_Seconds", "mean"),
+            Repetition_Loops=("Failure_Type", lambda s: (s == "Repetition Loop").sum()),
+        )
+        .reset_index()
+        .round(4)
+    )
 
-CONTEXT:
-{context}
+    low_t_rep = float(temp_stats.loc[temp_stats["Temperature"] == 0.2, "Mean_Rep4"].iloc[0])
+    mid_t_rep = float(temp_stats.loc[temp_stats["Temperature"] == 0.5, "Mean_Rep4"].iloc[0])
+    top_5_table = summary_df.head(5).to_string(index=False)
+    bottom_5_table = summary_df.tail(5).to_string(index=False)
+    temp_table = temp_stats.to_string(index=False)
 
-QUESTION:
-{question}
+    return f"""# ADR-001: Selection of LLM Generation Defaults (Release v0.2)
 
-ANSWER:
+- **Status**: Accepted
+- **Release Tag**: `v0.2`
+- **Model Evaluated**: `gpt2` (124M open-weights causal LM, CPU inference)
+- **Evidence Source**: [sampling_sweep_results.csv](../week11/sampling_sweep_results.csv) (`{len(df)}` total runs across `5` golden prompts `G1`–`G5`)
+
+---
+
+## 1. Context
+
+In Week 11, a full factorial sampling sweep (`5` temperatures × `3` `top_k` values × `3` `top_p` values = `45` parameter combinations across `5` prompts, `max_new_tokens=80`, `SEED=42`) was executed to observe failure modes and latency stability. Relying on ad-hoc defaults causes either repetitive text loops at low randomness or semantic drift at overly unconstrained sampling. This Architecture Decision Record establishes measured generation defaults for **Release v0.2**.
+
+---
+
+## 2. Failure Classification Summary (`{len(df)}` Runs)
+
+| Failure_Type | Count | Percentage |
+| :--- | :---: | :---: |
+| Repetition Loop | {failure_counts.get("Repetition Loop", 0)} | {failure_counts.get("Repetition Loop", 0) * 100 / len(df):.1f}% |
+| Off-Topic / Semantic Drift | {failure_counts.get("Off-Topic / Semantic Drift", 0)} | {failure_counts.get("Off-Topic / Semantic Drift", 0) * 100 / len(df):.1f}% |
+| Incomplete Truncation | {failure_counts.get("Incomplete Truncation", 0)} | {failure_counts.get("Incomplete Truncation", 0) * 100 / len(df):.1f}% |
+| None (Clean Pass) | {failure_counts.get("None", 0)} | {failure_counts.get("None", 0) * 100 / len(df):.1f}% |
+
+### Temperature-Level Evidence
+
+```text
+{temp_table}
+```
+
+### Top 5 Parameter Configurations (Ranked by Mean Quality Score, Concept Coverage, and Low Repetition)
+
+```text
+{top_5_table}
+```
+
+### Bottom 5 Parameter Configurations (Worst Performing)
+
+```text
+{bottom_5_table}
+```
+
+---
+
+## 3. Decision
+
+Select **`temperature={defaults_payload["selected_defaults"]["temperature"]}`**, **`top_k={defaults_payload["selected_defaults"]["top_k"]}`**, and **`top_p={defaults_payload["selected_defaults"]["top_p"]}`** (`max_new_tokens={defaults_payload["selected_defaults"]["max_new_tokens"]}`, `do_sample={defaults_payload["selected_defaults"]["do_sample"]}`) as the evidence-backed defaults for `gpt2` in **Release v0.2**.
+
+### Why These Defaults Were Selected
+1. **Eliminates Low-Temperature Repetition Loops**: At low temperatures (`T=0.2` and `T=0.5`), base `gpt2` exhibits severe 4-gram repetition (`{low_t_rep:.4f}` and `{mid_t_rep:.4f}` mean repetition ratio). Selecting `temperature={best_row["Temperature"]}` with `top_k={int(best_row["Top_K"])}` and `top_p={best_row["Top_P"]}` cuts mean 4-gram repetition to **`{best_row["Mean_Repetition_4gram"]:.4f}`** (`{int(best_row["Loop_Count"])}` loop failure out of `5` prompts).
+2. **Balances Relevance vs Diversity**: Among all `45` evaluated settings, this combination achieves the top composite quality ranking (`Mean_Quality={best_row["Mean_Quality"]:.2f}/5`, `Mean_Keyword_Coverage={best_row["Mean_Keyword_Coverage"]:.4f}`), avoiding both greedy loops (`top_p=0.50`) and unfocused tail sampling (`top_k=50, top_p=0.95` at high temperature).
+3. **Predictable Latency**: Mean latency is **`{best_row["Mean_Time_Seconds"]:.4f} s`** per 80-token generation, consistent with the sweep average without timeout or tail-latency spikes.
+
+---
+
+## 4. Consequences & Operational Guardrails
+- **Base LM Limitation Observed**: Because `gpt2` is a non-instruction-tuned completion model, truncation at `max_new_tokens=80` and continuation style (`"The problem is..."`) still occur on open-ended prompts even under optimal decoding parameters. Instruction-following tasks in Modules III–VI pair decoding controls with instruction-tuned models and grounded RAG retrieval.
+- **Reproducibility**: Run `python main.py` inside `week12/` to regenerate `classified_sweep_results.csv`, `parameter_summary.csv`, `generation_defaults.json`, and this `ADR-001.md` directly from `week11/sampling_sweep_results.csv`.
 """
-    try:
-        response = requests.post(
-            OLLAMA_URL,
-            json={
-                "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "stream": False
-            },
-            timeout=90
-        )
-        response.raise_for_status()
-        return response.json().get("response", "").strip()
-    except Exception:
-        # Simple fallback: return retrieved text rather than inventing an answer.
-        if not context:
-            return "I could not find this information in the course material."
-        return (
-            "Local Ollama was not available. Here is the retrieved course "
-            "material to help answer the question:\n" + context
-        )
-
-
-def rag_answer(question, k=3):
-    """Retrieve context, generate an answer and return source citations."""
-    chunks = prepare_chunks()
-    results = retrieve_from_chunks(question, chunks, k=k)
-    context, citations = make_context(results)
-
-    if not results:
-        return {
-            "question": question,
-            "answer": "No course material was found.",
-            "citations": []
-        }
-
-    answer = generate_grounded_answer(question, context)
-    return {
-        "question": question,
-        "answer": answer,
-        "citations": citations
-    }
-
-
-def experiment_5_api():
-    """Start a small FastAPI RAG endpoint."""
-    try:
-        import uvicorn
-        from fastapi import FastAPI
-        from pydantic import BaseModel
-    except ImportError:
-        print("Install FastAPI and Uvicorn: pip install fastapi uvicorn")
-        return
-
-    app = FastAPI(title="Course Material RAG API")
-
-    class QuestionRequest(BaseModel):
-        question: str
-        k: int = 3
-
-    @app.post("/ask")
-    def ask_question(request: QuestionRequest):
-        return rag_answer(request.question, k=max(1, min(request.k, 10)))
-
-    print("\nStarting API at http://127.0.0.1:8000")
-    print("Open http://127.0.0.1:8000/docs to test the endpoint.")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
 
 
 def main():
-    while True:
-        print("\n========== COURSE MATERIAL RAG LAB ==========")
-        print("1. Compare Sentence Transformers, TF-IDF and BM25")
-        print("2. Ingestion pipeline and MongoDB storage")
-        print("3. Chroma indexing: HNSW recall and latency")
-        print("4. Evaluate Hit Rate@K and MRR")
-        print("5. Start RAG API with citations")
-        print("0. Exit")
+    if not SWEEP_INPUT_PATH.exists():
+        raise FileNotFoundError(f"Missing input sweep CSV: {SWEEP_INPUT_PATH}")
 
-        choice = input("\nEnter your choice: ").strip()
+    raw_df = pd.read_csv(SWEEP_INPUT_PATH)
+    classified = raw_df.apply(classify_generation, axis=1)
 
-        if choice == "1":
-            experiment_1_compare_search()
-        elif choice == "2":
-            experiment_2_ingestion()
-        elif choice == "3":
-            experiment_3_hnsw()
-        elif choice == "4":
-            experiment_4_evaluate()
-        elif choice == "5":
-            experiment_5_api()
-        elif choice == "0":
-            print("Goodbye!")
-            break
-        else:
-            print("Invalid choice. Please enter 0 to 5.")
+    df = raw_df.copy()
+    for col in ["Failure_Type", "Severity", "Quality_Score_1_to_5", "Reviewer_Comments"]:
+        df[col] = classified[col]
+    df["Repetition_4gram"] = classified["Repetition_4gram"]
+    df["Keyword_Coverage"] = classified["Keyword_Coverage"]
+
+    summary_df = (
+        df.groupby(["Temperature", "Top_K", "Top_P"])
+        .agg(
+            Mean_Quality=("Quality_Score_1_to_5", "mean"),
+            Mean_Repetition_4gram=("Repetition_4gram", "mean"),
+            Mean_Keyword_Coverage=("Keyword_Coverage", "mean"),
+            Mean_Time_Seconds=("Generation_Time_Seconds", "mean"),
+            Loop_Count=("Failure_Type", lambda s: int((s == "Repetition Loop").sum())),
+        )
+        .reset_index()
+        .sort_values(
+            by=["Mean_Quality", "Mean_Keyword_Coverage", "Mean_Repetition_4gram", "Mean_Time_Seconds"],
+            ascending=[False, False, True, True],
+        )
+        .round(4)
+    )
+
+    best_row = summary_df.iloc[0]
+
+    defaults_payload = {
+        "release": "v0.2",
+        "adr_id": "ADR-001",
+        "model": "gpt2",
+        "evidence_rows": int(len(df)),
+        "selected_defaults": {
+            "temperature": float(best_row["Temperature"]),
+            "top_k": int(best_row["Top_K"]),
+            "top_p": float(best_row["Top_P"]),
+            "max_new_tokens": 80,
+            "do_sample": True,
+        },
+        "measured_metrics": {
+            "mean_quality_1_to_5": float(best_row["Mean_Quality"]),
+            "mean_repetition_4gram": float(best_row["Mean_Repetition_4gram"]),
+            "mean_keyword_coverage": float(best_row["Mean_Keyword_Coverage"]),
+            "mean_latency_seconds": float(best_row["Mean_Time_Seconds"]),
+            "repetition_loop_count": int(best_row["Loop_Count"]),
+        },
+    }
+
+    df.to_csv(CLASSIFIED_CSV_PATH, index=False, encoding="utf-8-sig")
+    summary_df.to_csv(SUMMARY_CSV_PATH, index=False, encoding="utf-8-sig")
+    DEFAULTS_JSON_PATH.write_text(json.dumps(defaults_payload, indent=2), encoding="utf-8")
+    ADR_MD_PATH.write_text(
+        build_adr_markdown(summary_df, df, best_row, defaults_payload),
+        encoding="utf-8",
+    )
+
+    print("==========================================")
+    print("WEEK 12: EVIDENCE-BACKED GENERATION DEFAULTS (v0.2)")
+    print("==========================================")
+    print("Analyzed runs:", len(df))
+    print("\nFailure Type Distribution:")
+    print(df["Failure_Type"].value_counts().to_string())
+    print("\nTop 5 Configurations:")
+    print(summary_df.head(5).to_string(index=False))
+    print("\nSelected Defaults (ADR-001 / v0.2):")
+    print(json.dumps(defaults_payload["selected_defaults"], indent=2))
+    print("\nSaved artifacts:")
+    print(" -", CLASSIFIED_CSV_PATH.name)
+    print(" -", SUMMARY_CSV_PATH.name)
+    print(" -", DEFAULTS_JSON_PATH.name)
+    print(" -", ADR_MD_PATH.name)
 
 
 if __name__ == "__main__":

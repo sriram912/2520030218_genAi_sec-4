@@ -1,0 +1,20 @@
+{
+  "release": "v0.2",
+  "adr_id": "ADR-001",
+  "model": "gpt2",
+  "evidence_rows": 225,
+  "selected_defaults": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.8,
+    "max_new_tokens": 80,
+    "do_sample": true
+  },
+  "measured_metrics": {
+    "mean_quality_1_to_5": 3.6,
+    "mean_repetition_4gram": 0.0626,
+    "mean_keyword_coverage": 0.34,
+    "mean_latency_seconds": 4.5892,
+    "repetition_loop_count": 1
+  }
+}
