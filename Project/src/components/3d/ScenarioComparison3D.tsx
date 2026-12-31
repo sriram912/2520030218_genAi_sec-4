@@ -21,13 +21,15 @@ export default function ScenarioComparison3D({
   const auraRef = useRef<THREE.Mesh>(null);
   const campusRef = useRef<THREE.Group>(null);
 
-  // Scenario flags
-  const isSolar = activeScenarioId.includes('A') || activeScenarioId.includes('Solar') || activeScenarioId.includes('master');
-  const isEV = activeScenarioId.includes('B') || activeScenarioId.includes('Fleet') || activeScenarioId.includes('master');
-  const isWaste = activeScenarioId.includes('C') || activeScenarioId.includes('Waste') || activeScenarioId.includes('master');
-  const isMaster = activeScenarioId.includes('D') || activeScenarioId.includes('master') || reductionPercentage >= 40;
+  // Scenario flags (case-insensitive matching across all scenario naming patterns)
+  const lowerId = activeScenarioId.toLowerCase();
+  const isMaster = lowerId.includes('d:') || lowerId.includes('master') || lowerId.includes('combined') || reductionPercentage >= 32;
+  const isSolar = lowerId.includes('a:') || lowerId.includes('solar') || lowerId.includes('electric') || lowerId.includes('energy') || isMaster;
+  const isEV = lowerId.includes('b:') || lowerId.includes('fleet') || lowerId.includes('transit') || lowerId.includes('ev') || isMaster;
+  const isWaste = lowerId.includes('c:') || lowerId.includes('waste') || lowerId.includes('circular') || isMaster;
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
 
     // Solar panels shimmer

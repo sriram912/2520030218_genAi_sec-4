@@ -71,6 +71,7 @@ export default function AIOrb3D({
   }, []);
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
     const speedMult = isProcessing ? 2.4 : 1.0;
 

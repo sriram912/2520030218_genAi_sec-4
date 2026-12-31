@@ -45,21 +45,21 @@
   - Normalized async data access layer (`server/db_mysql.js`) and resilient fallback persistence store (`server/db.js`).
   - Backend dependency manifests (`server/package.json`, `server/pnpm-workspace.yaml`, `server/pnpm-lock.yaml`).
 
-### ✅ Part 5 (Current Commit): Backend Express Core, JWT Authentication & Deterministic Carbon Engine
+### ✅ Part 5: Backend Express Core, JWT Authentication & Deterministic Carbon Engine
 - **Deliverables:**
   - Core Express.js API server setup (`server/server.js`) and genuine MySQL health check (`GET /api/health/database`).
   - JWT user authentication (`register`, `login`, `profile`) and building/activity CRUD endpoints.
   - Multi-regional emission factor profiles (`US_EGRID`, `UK_DEFRA`, `EU_AVERAGE`, `INDIA_CEA`, `GLOBAL_DEFAULT`).
   - Deterministic EPA/DEFRA/WARM carbon footprint calculation engine (`POST /api/calculate/impact`).
 
-### ⏳ Part 6: Google Gemini AI Grounded Router, What-If Simulator & Analytics
+### ✅ Part 6: Google Gemini AI Grounded Router, Redesigned UI & Real-Campus 3D Digital Twin
 - **Deliverables:**
   - Google Gemini Generative AI integration (`gemini-flash-lite-latest`) grounded in live campus telemetry.
-  - Conversational AI assistant (`POST /api/ai/chat`), executive intelligence briefings (`GET /api/ai/briefing`), and automated recommendation engine.
-  - What-If scenario simulation endpoints, facility anomaly detection, and Energy Use Intensity (EUI) building rankings.
+  - Distinct visual identities across all 9 pages (`src/styles/pageThemes.ts`), real U-shaped campus 3D architecture (`CampusModel3D.tsx`, `CampusViewport3D.tsx`, `LandingHero3D.tsx`), and interactive overlays.
+  - Windows One-Click Local Launcher & Shutdown scripts (`START_GREENCAMPUS.bat`, `start-greencampus.ps1`, `STOP_GREENCAMPUS.bat`, `stop-greencampus.ps1`).
 
-### ⏳ Part 7: End-to-End Integration Testing, Audit & Architecture Documentation
+### ✅ Part 7 (Current Commit): End-to-End Verification, Full Documentation & Release Sync
 - **Deliverables:**
-  - 12-point automated end-to-end verification suite (`server/test_e2e.mjs`).
-  - Full system architecture documentation (`docs/GREENCAMPUS_ARCHITECTURE.md`), codebase audit (`docs/GREENCAMPUS_AUDIT.md`), and verification report (`docs/GREENCAMPUS_TEST_REPORT.md`).
-  - Updated project root documentation (`README.md`).
+  - 15-point automated end-to-end verification suite (`server/test_e2e.mjs`).
+  - Complete system architecture, Gemini integration, database setup, audit, and test report docs (`docs/`).
+  - Updated project root documentation (`README.md`) and lockfiles (`pnpm-lock.yaml`).

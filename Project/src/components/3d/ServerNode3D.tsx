@@ -26,6 +26,7 @@ export default function ServerNode3D({
   const statusEmissive = dbConnected ? '#34d399' : '#f87171';
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
 
     // Rotate optical data bus ring

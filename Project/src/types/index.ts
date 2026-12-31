@@ -37,6 +37,7 @@ export interface TransportationActivity {
   distance_km: number;
   vehicle_count: number;
   fuel_liters?: number;
+  calculation_method?: 'distance' | 'fuel';
   reporting_period?: string;
 }
 
@@ -120,6 +121,10 @@ export interface RegionEmissionFactor {
   electricity: number;
   unit: string;
   source: string;
+  publication_year?: number;
+  methodology?: string;
+  reporting_boundary?: string;
+  verification_status?: string;
   uncertainty?: string;
 }
 
@@ -227,6 +232,7 @@ export interface AIStatus {
   model: string;
   latency_ms: number;
   last_analysis_time?: string;
+  error?: string | null;
   approved_tools: string[];
 }
 
@@ -234,6 +240,7 @@ export interface AIStatus {
 export interface DatabaseHealth {
   status: 'healthy' | 'unhealthy' | 'disconnected';
   connected: boolean;
+  storage_mode?: 'mysql_connected' | 'json_fallback_active' | 'storage_unavailable' | string;
   database: string;
   database_name?: string;
   version?: string;
@@ -241,6 +248,7 @@ export interface DatabaseHealth {
   user?: string;
   tables_count?: number;
   tables?: string[];
+  missing_tables?: string[];
   latency_ms: number;
   error?: string | null;
   testedAt?: string;

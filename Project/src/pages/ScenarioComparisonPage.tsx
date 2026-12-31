@@ -1,477 +1,563 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { api } from '../utils/api';
-import CanvasContainer from '../components/3d/CanvasContainer';
-import ScenarioComparison3D from '../components/3d/ScenarioComparison3D';
-import { Scenario, ImpactCalculation } from '../types';
-import {
-  Sliders,
-  Sparkles,
-  BarChart3,
-  TrendingDown,
-  DollarSign,
-  ShieldCheck,
-  CheckCircle2,
-  AlertTriangle,
-  Award,
-  Layers,
-  ArrowRight,
-  RefreshCw,
-  Plus,
-  Trash2,
-  FileText,
-  Clock,
-  Compass,
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState, lazy } from 'react';
 import {
   BarChart,
   Bar,
   XAxis,
   YAxis,
-  CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
+  CartesianGrid,
   Cell,
 } from 'recharts';
+import {
+  Sparkles,
+  Check,
+  Edit3,
+  Trash2,
+  X,
+  TrendingDown,
+  DollarSign,
+  Clock,
+  Layers,
+  ArrowUpRight,
+  Loader2,
+  ShieldCheck,
+} from 'lucide-react';
+import { api } from '../utils/api';
+import { ImpactCalculation, Scenario } from '../types';
+import CanvasContainer from '../components/3d/CanvasContainer';
+
+const ScenarioComparison3D = lazy(() => import('../components/3d/ScenarioComparison3D'));
 
 export default function ScenarioComparisonPage() {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
-  const [baseline, setBaseline] = useState<ImpactCalculation | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  // Gemini AI Analysis State
-  const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
+  const [calculations, setCalculations] = useState<ImpactCalculation[]>([]);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>('');
+  const [analysisText, setAnalysisText] = useState<string>('');
+  const [analysisMeta, setAnalysisMeta] = useState<{ provider?: string; time?: string }>({});
+  const [isLoading, setIsLoading] = useState(true);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [aiProvider, setAiProvider] = useState<string>('');
-  const [lastAnalysisTime, setLastAnalysisTime] = useState<string | null>(null);
 
-  // Load scenarios and baseline
-  useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      try {
-        const [scenList, calcList] = await Promise.all([
-          api.getScenarios().catch(() => []),
-          api.getCalculations().catch(() => []),
-        ]);
+  // Inline rename state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [savingId, setSavingId] = useState<string | null>(null);
 
-        if (isMounted) {
-          setScenarios(scenList);
-          if (calcList.length > 0) {
-            setBaseline(calcList[0]);
-          }
-        }
-      } catch (err) {
-        console.warn('Scenarios load error:', err);
-      } finally {
-        if (isMounted) setLoading(false);
+  const loadData = async () => {
+    setIsLoading(true);
+    try {
+      const [scenList, calcList] = await Promise.all([
+        api.getScenarios().catch(() => []),
+        api.getCalculations().catch(() => []),
+      ]);
+      const validScenarios = Array.isArray(scenList) ? scenList : [];
+      setScenarios(validScenarios);
+      setCalculations(Array.isArray(calcList) ? calcList : []);
+      if (validScenarios.length > 0 && !selectedScenarioId) {
+        setSelectedScenarioId(validScenarios[0].id);
       }
+    } finally {
+      setIsLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadData();
-    return () => {
-      isMounted = false;
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Run Gemini AI Scenario Analysis
+  const latestCalc = calculations[0] || null;
+  const baselineKg = useMemo(() => {
+    if (latestCalc?.total_kg_co2e) return Number(latestCalc.total_kg_co2e);
+    const firstWithCalc = scenarios.find((s) => s.calculated?.baseline_emissions_kg);
+    return Number(firstWithCalc?.calculated?.baseline_emissions_kg || 0);
+  }, [latestCalc, scenarios]);
+
+  const activeScenario = useMemo(
+    () => scenarios.find((s) => s.id === selectedScenarioId) || scenarios[0] || null,
+    [scenarios, selectedScenarioId]
+  );
+
+  const chartData = useMemo(() => {
+    return scenarios.map((s) => {
+      const base = Number(s.calculated?.baseline_emissions_kg || baselineKg || 0);
+      const sim = Number(
+        s.calculated?.simulated_emissions_kg ??
+          Math.max(0, base * (1 - (s.calculated?.reduction_percentage || 0) / 100))
+      );
+      return {
+        id: s.id,
+        name: s.name.length > 22 ? `${s.name.slice(0, 20)}...` : s.name,
+        fullName: s.name,
+        baseline: Math.round(base),
+        simulated: Math.round(sim),
+        reduction: Number(s.calculated?.reduction_percentage || 0),
+        saved: Math.round(Number(s.calculated?.carbon_saved_kg || Math.max(0, base - sim))),
+      };
+    });
+  }, [scenarios, baselineKg]);
+
+  const bestScenario = useMemo(() => {
+    if (scenarios.length === 0) return null;
+    return [...scenarios].sort(
+      (a, b) => (b.calculated?.reduction_percentage || 0) - (a.calculated?.reduction_percentage || 0)
+    )[0];
+  }, [scenarios]);
+
   const handleAnalyzeScenarios = async () => {
+    if (scenarios.length === 0) return;
     setIsAnalyzing(true);
     try {
-      const res = await api.analyzeScenariosWithGemini(baseline, scenarios);
-      setAiAnalysis(res.analysis);
-      setAiProvider(res.provider);
-      setLastAnalysisTime(res.last_analysis_time || new Date().toISOString());
+      const baselinePayload = latestCalc
+        ? {
+            total_kg_co2e: latestCalc.total_kg_co2e,
+            breakdown: latestCalc.breakdown,
+            reporting_period: latestCalc.reporting_period,
+          }
+        : { total_kg_co2e: baselineKg };
+      const res = await api.analyzeScenariosWithGemini(baselinePayload, scenarios);
+      setAnalysisText(res.analysis || 'No strategic synthesis returned.');
+      setAnalysisMeta({
+        provider: res.provider,
+        time: res.last_analysis_time,
+      });
     } catch (err: any) {
-      console.error('Scenario analysis failed:', err);
+      setAnalysisText(`Analysis failed: ${err?.message || 'Unable to reach Gemini endpoint.'}`);
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  // Delete scenario handler
-  const handleDeleteScenario = async (id: string) => {
+  const handleStartRename = (s: Scenario) => {
+    setEditingId(s.id);
+    setEditName(s.name);
+  };
+
+  const handleSaveRename = async (id: string) => {
+    if (!editName.trim()) return;
+    setSavingId(id);
     try {
-      await api.deleteScenario(id);
-      setScenarios((prev) => prev.filter((s) => s.id !== id));
-    } catch (err) {
-      console.error('Failed to delete scenario', err);
+      const updated = await api.updateScenario(id, { name: editName.trim() });
+      setScenarios((prev) => prev.map((item) => (item.id === id ? { ...item, name: updated.name } : item)));
+      setEditingId(null);
+    } finally {
+      setSavingId(null);
     }
   };
 
-  // Compute Highlights
-  const highestReductionScenario = scenarios.reduce((best, s) => {
-    const sVal = s.calculated?.reduction_percentage || 0;
-    const bVal = best?.calculated?.reduction_percentage || 0;
-    return sVal > bVal ? s : best;
-  }, scenarios[0]);
-
-  const lowestCostScenario = scenarios.reduce((best, s) => {
-    const sCost = s.estimated_cost_usd ?? Infinity;
-    const bCost = best?.estimated_cost_usd ?? Infinity;
-    return sCost < bCost ? s : best;
-  }, scenarios[0]);
-
-  const mostBalancedScenario = scenarios.find((s) => s.name.includes('Combined') || s.name.includes('Masterplan')) || scenarios[0];
-
-  // Chart Data
-  const chartData = scenarios.map((s) => ({
-    name: s.name.replace('Scenario ', ''),
-    carbon_saved: s.calculated?.carbon_saved_kg || 0,
-    reduction_pct: s.calculated?.reduction_percentage || 0,
-    cost: s.estimated_cost_usd ? Math.round(s.estimated_cost_usd / 1000) : 0,
-  }));
-
-  // Markdown renderer
-  const renderAnalysisMarkdown = (text: string) => {
-    const sections = text.split('\n');
-    return sections.map((line, idx) => {
-      if (line.startsWith('### ')) {
-        return (
-          <h4 key={idx} className="text-base font-bold text-emerald-300 mt-4 mb-2 flex items-center gap-2">
-            <span className="w-1.5 h-4 bg-emerald-400 rounded-sm inline-block" />
-            {line.replace('### ', '')}
-          </h4>
-        );
-      }
-      if (line.startsWith('- ')) {
-        return (
-          <li key={idx} className="text-xs text-slate-300 ml-4 list-disc my-1">
-            <span
-              dangerouslySetInnerHTML={{
-                __html: line
-                  .replace('- ', '')
-                  .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white">$1</strong>')
-                  .replace(/`(.*?)`/g, '<code class="bg-slate-800 text-emerald-300 px-1 py-0.5 rounded text-[11px]">$1</code>'),
-              }}
-            />
-          </li>
-        );
-      }
-      if (line.trim() === '') return <div key={idx} className="h-1.5" />;
-      return (
-        <p
-          key={idx}
-          className="text-xs text-slate-300 leading-relaxed my-1"
-          dangerouslySetInnerHTML={{
-            __html: line
-              .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white">$1</strong>')
-              .replace(/`(.*?)`/g, '<code class="bg-slate-800 text-emerald-300 px-1 py-0.5 rounded text-[11px]">$1</code>'),
-          }}
-        />
-      );
-    });
+  const handleDeleteScenario = async (id: string) => {
+    try {
+      await api.deleteScenario(id);
+      setScenarios((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (selectedScenarioId === id) {
+          setSelectedScenarioId(next[0]?.id || '');
+        }
+        return next;
+      });
+    } catch {
+      // Keep UI responsive on error
+    }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* ── HEADER BANNER ────────────────────────────────────────────── */}
-      <div className="glass-card p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
-        <div className="space-y-2 z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
-            <BarChart3 className="w-3.5 h-3.5" />
-            STRATEGIC PORTFOLIO BENCHMARKING • GEMINI SCENARIO ADVISOR
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 text-[#0f2942]">
+      {/* ── EXECUTIVE STRATEGY HEADER ────────────────────────────────── */}
+      <div className="bg-white border border-[#cde0f5] rounded-2xl p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e3effd] text-[#1d4ed8] text-xs font-semibold tracking-wide uppercase">
+            <Layers className="w-3.5 h-3.5" />
+            Decision Strategy Workspace
           </div>
-          <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            Scenario Comparison & Analysis
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0f2942] font-space">
+            Decarbonization Scenario Comparison
           </h1>
-          <p className="text-slate-400 text-sm max-w-2xl leading-relaxed">
-            Side-by-side auditable evaluation of hypothetical sustainability roadmaps. 
-            Compare emission abatement yields, capital investment budgets, and request holistic Gemini strategic advice.
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Evaluate competing capital pathways side-by-side against your verified campus baseline
+            {latestCalc?.reporting_period ? ` (${latestCalc.reporting_period})` : ''}.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 z-10">
-          <a
-            href="/simulator"
-            className="px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-slate-300 text-xs font-mono flex items-center gap-2 hover:bg-slate-800 transition-colors"
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            Impact Lab Sliders
-          </a>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="px-4 py-2.5 rounded-xl bg-[#eef4fb] border border-[#cde0f5]">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Active Baseline
+            </span>
+            <span className="text-lg font-bold font-mono text-[#0f2942]">
+              {baselineKg > 0 ? `${baselineKg.toLocaleString()} kg` : 'No audit saved'}
+            </span>
+          </div>
+
           <button
             onClick={handleAnalyzeScenarios}
-            disabled={isAnalyzing}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider flex items-center gap-2 hover:brightness-110 active:scale-95 shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all"
+            disabled={isAnalyzing || scenarios.length === 0}
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#f97316] hover:bg-[#ea580c] disabled:opacity-50 text-white font-semibold text-sm shadow-sm transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            {isAnalyzing ? 'Analyzing Scenarios...' : 'Analyze My Scenarios with Gemini'}
+            {isAnalyzing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            {isAnalyzing ? 'Synthesizing Strategy...' : 'Run Gemini Executive Review'}
           </button>
         </div>
       </div>
 
-      {/* ── 3D COMPARATIVE CAMPUS SCENARIO DIGITAL TWIN ──────────── */}
-      <div className="glass-card p-6 border-emerald-500/30 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 relative overflow-hidden flex flex-col lg:flex-row items-center gap-6">
-        <div className="flex-1 space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
-            <Compass className="w-3.5 h-3.5" />
-            3D SPATIAL ROADMAP VISUALIZER
-          </div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">
-            Interactive Campus Scenario Retrofits
-          </h2>
-          <p className="text-xs text-slate-300 font-mono leading-relaxed">
-            Select a scenario to dynamically preview its physical infrastructure transformation: rooftop photovoltaic arrays (Scenario A), conductive EV transit roadways (Scenario B), circular zero-waste rings (Scenario C), or full net-zero masterplan aura (Scenario D).
-          </p>
-
-          <div className="flex flex-wrap gap-2 pt-2">
-            {scenarios.map((s, idx) => {
-              const letter = s.name.includes('Scenario ') ? s.name.split('Scenario ')[1]?.slice(0, 1) : `${idx + 1}`;
-              return (
-                <button
-                  key={s.id}
-                  onClick={() => {
-                    // Update highlight or active state
-                    const btn = document.getElementById(`scenario-select-${s.id}`);
-                    if (btn) btn.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-emerald-500/20 text-xs font-mono text-slate-300 hover:text-emerald-300 hover:border-emerald-500/50 transition-colors flex items-center gap-1.5"
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>{s.name}</span>
-                  <span className="text-[10px] text-emerald-400 font-bold">
-                    (-{s.calculated?.reduction_percentage || 0}%)
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="w-full lg:w-96 h-64 sm:h-72 relative rounded-2xl overflow-hidden border border-emerald-500/20 bg-slate-950/80 shadow-2xl flex-shrink-0">
-          <CanvasContainer camera={{ position: [0, 2.8, 4.4], fov: 46 }}>
-            <ScenarioComparison3D
-              activeScenarioId={highestReductionScenario?.name || 'Scenario D'}
-              reductionPercentage={highestReductionScenario?.calculated?.reduction_percentage || 34}
-            />
-          </CanvasContainer>
-          <div className="absolute bottom-2 right-2 text-[10px] font-mono text-emerald-400/90 bg-slate-950/90 px-2 py-0.5 rounded border border-emerald-500/40 pointer-events-none flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            3D Scenario Twin
-          </div>
-        </div>
-      </div>
-
-      {/* ── HIGHLIGHT BADGES ROW ─────────────────────────────────────── */}
+      {/* ── SUMMARY RIBBON ───────────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Highlight 1: Greatest Emission Reduction */}
-        <div className="glass-card p-5 border-emerald-500/40 bg-gradient-to-br from-emerald-950/30 to-slate-900">
-          <div className="flex items-center gap-2 text-emerald-400 text-xs font-mono font-bold uppercase mb-2">
-            <Award className="w-4 h-4" />
-            Greatest Emission Reduction
-          </div>
-          <div className="text-lg font-bold text-white">
-            {highestReductionScenario?.name || 'Scenario D'}
-          </div>
-          <div className="text-2xl font-black text-emerald-300 mt-1 font-mono">
-            -{highestReductionScenario?.calculated?.reduction_percentage || 34.3}%{' '}
-            <span className="text-xs font-normal text-slate-400">
-              (-{highestReductionScenario?.calculated?.carbon_saved_kg?.toLocaleString() || '3,591'} kg)
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-400 font-mono mt-2 block">
-            Maximum absolute decarbonization milestone
+        <div className="bg-white border border-[#cde0f5] rounded-2xl p-5 shadow-sm border-l-4 border-l-[#0f2942]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Active Scenarios Compared
           </span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-3xl font-bold font-mono text-[#0f2942]">{scenarios.length}</span>
+            <span className="text-xs text-slate-500 font-medium">Persisted in MySQL</span>
+          </div>
         </div>
 
-        {/* Highlight 2: Most Balanced Scenario */}
-        <div className="glass-card p-5 border-sky-500/40 bg-gradient-to-br from-sky-950/30 to-slate-900">
-          <div className="flex items-center gap-2 text-sky-400 text-xs font-mono font-bold uppercase mb-2">
-            <ShieldCheck className="w-4 h-4" />
-            Most Balanced Scenario
-          </div>
-          <div className="text-lg font-bold text-white">
-            {mostBalancedScenario?.name || 'Scenario A'}
-          </div>
-          <div className="text-2xl font-black text-sky-300 mt-1 font-mono">
-            ${mostBalancedScenario?.estimated_cost_usd?.toLocaleString() || '45,000'}{' '}
-            <span className="text-xs font-normal text-slate-400">
-              ({mostBalancedScenario?.payback_years || 2.8} yr payback)
+        <div className="bg-white border border-[#cde0f5] rounded-2xl p-5 shadow-sm border-l-4 border-l-[#f97316]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Highest Impact Strategy
+          </span>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="text-base font-bold text-[#0f2942] truncate">
+              {bestScenario ? bestScenario.name : '—'}
+            </span>
+            <span className="text-lg font-bold font-mono text-[#ea580c] shrink-0">
+              {bestScenario?.calculated ? `-${bestScenario.calculated.reduction_percentage.toFixed(1)}%` : '0%'}
             </span>
           </div>
-          <span className="text-[11px] text-slate-400 font-mono mt-2 block">
-            Optimal balance of capital vs. recurring utility savings
-          </span>
         </div>
 
-        {/* Highlight 3: Lowest-Cost Entry Scenario */}
-        <div className="glass-card p-5 border-amber-500/40 bg-gradient-to-br from-amber-950/30 to-slate-900">
-          <div className="flex items-center gap-2 text-amber-400 text-xs font-mono font-bold uppercase mb-2">
-            <DollarSign className="w-4 h-4" />
-            Lowest-Cost Scenario
-          </div>
-          <div className="text-lg font-bold text-white">
-            {lowestCostScenario?.name || 'Scenario C'}
-          </div>
-          <div className="text-2xl font-black text-amber-300 mt-1 font-mono">
-            ${lowestCostScenario?.estimated_cost_usd?.toLocaleString() || '12,000'}{' '}
-            <span className="text-xs font-normal text-emerald-400 font-mono text-sm">
-              (-{lowestCostScenario?.calculated?.reduction_percentage || 10.3}%)
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-400 font-mono mt-2 block">
-            Fastest institutional deployment with 1.5 yr payback
+        <div className="bg-white border border-[#cde0f5] rounded-2xl p-5 shadow-sm border-l-4 border-l-[#2563eb]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Peak Potential Abatement
           </span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-3xl font-bold font-mono text-[#1d4ed8]">
+              {bestScenario?.calculated?.carbon_saved_kg
+                ? `${Math.round(bestScenario.calculated.carbon_saved_kg).toLocaleString()} kg`
+                : '0 kg'}
+            </span>
+            <span className="text-xs text-slate-500 font-medium">CO₂e / period</span>
+          </div>
         </div>
       </div>
 
-      {/* ── COMPREHENSIVE SCENARIO COMPARISON TABLE ──────────────────── */}
-      <div className="glass-card p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-emerald-500/10 pb-4">
-          <div>
-            <h2 className="text-lg font-bold text-white">Calculated Scenario Matrix</h2>
-            <p className="text-xs text-slate-400 font-mono">
-              All numbers produced by the deterministic backend calculator based on EPA factors.
-            </p>
+      {/* ── VISUAL COMPARISON: 3D MODEL + BAR BENCHMARK ──────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5 bg-white border border-[#cde0f5] rounded-2xl p-5 shadow-sm flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-base font-bold text-[#0f2942]">Selected Pathway Preview</h2>
+              <p className="text-xs text-slate-500">
+                {activeScenario ? activeScenario.name : 'Select a scenario column below'}
+              </p>
+            </div>
+            {activeScenario?.calculated && (
+              <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-[#ea580c] text-xs font-mono font-bold">
+                -{activeScenario.calculated.reduction_percentage.toFixed(1)}%
+              </span>
+            )}
           </div>
-          <span className="text-xs font-mono text-emerald-400 bg-slate-900 border border-emerald-500/30 px-3 py-1 rounded-full">
-            Baseline: {(baseline?.total_kg_co2e || 10459.1).toLocaleString()} kg CO₂e
-          </span>
+
+          <div className="h-[290px] w-full rounded-xl overflow-hidden bg-[#0c223a] border border-[#1d3b5c] relative">
+            <CanvasContainer camera={{ position: [4.2, 3.2, 4.2], fov: 44 }}>
+              <ScenarioComparison3D
+                activeScenarioId={activeScenario?.id || 'A'}
+                reductionPercentage={activeScenario?.calculated?.reduction_percentage || 0}
+                interactive
+              />
+            </CanvasContainer>
+            <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/75 text-white text-[11px] font-mono">
+              Drag to orbit · Scroll to zoom
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {scenarios.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setSelectedScenarioId(s.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  selectedScenarioId === s.id
+                    ? 'bg-[#0f2942] text-white border-[#0f2942]'
+                    : 'bg-[#eef4fb] text-[#0f2942] border-[#cde0f5] hover:bg-[#dce9f8]'
+                }`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
         </div>
 
+        <div className="lg:col-span-7 bg-white border border-[#cde0f5] rounded-2xl p-5 shadow-sm flex flex-col">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-base font-bold text-[#0f2942]">
+                Baseline vs. Projected Footprint (kg CO₂e)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Navy indicates post-intervention emissions; Coral highlights highest-abatement selection
+              </p>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-[300px]">
+            {chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 16 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2ecf7" vertical={false} />
+                  <XAxis
+                    dataKey="name"
+                    tick={{ fill: '#334155', fontSize: 11 }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: '#334155', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#cde0f5',
+                      borderRadius: '12px',
+                      color: '#0f2942',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="baseline" name="Baseline kg CO₂e" fill="#cbd5e1" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="simulated" name="Projected kg CO₂e" radius={[6, 6, 0, 0]}>
+                    {chartData.map((entry) => (
+                      <Cell
+                        key={entry.id}
+                        fill={entry.id === selectedScenarioId ? '#f97316' : '#0f2942'}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-[300px] flex items-center justify-center text-sm text-slate-500">
+                {isLoading ? 'Loading scenarios...' : 'Save scenarios from Impact Lab to compare them here.'}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── SIDE-BY-SIDE STRATEGY COMPARISON COLUMNS ─────────────────── */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold text-[#0f2942]">Side-by-Side Strategy Columns</h2>
+          <span className="text-xs text-slate-500">Click any column to inspect in 3D</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {scenarios.map((scen) => {
+            const isActive = scen.id === selectedScenarioId;
+            const redPct = Number(scen.calculated?.reduction_percentage || 0);
+            const savedKg = Number(scen.calculated?.carbon_saved_kg || 0);
+
+            return (
+              <div
+                key={scen.id}
+                onClick={() => setSelectedScenarioId(scen.id)}
+                className={`bg-white rounded-2xl border p-5 transition-all cursor-pointer flex flex-col justify-between ${
+                  isActive
+                    ? 'border-[#f97316] ring-2 ring-orange-500/20 shadow-md'
+                    : 'border-[#cde0f5] hover:border-[#93bce8] shadow-sm'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                    {editingId === scen.id ? (
+                      <div
+                        className="flex items-center gap-1.5 w-full"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          className="w-full px-2.5 py-1 text-sm border border-[#93bce8] rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-400"
+                          autoFocus
+                        />
+                        <button
+                          onClick={() => handleSaveRename(scen.id)}
+                          disabled={savingId === scen.id}
+                          className="p-1.5 rounded-lg bg-[#0f2942] text-white"
+                          title="Save name"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setEditingId(null)}
+                          className="p-1.5 rounded-lg bg-slate-100 text-slate-600"
+                          title="Cancel"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                            {scen.is_template ? 'Benchmark Template' : 'Custom Model'}
+                          </span>
+                          <h3 className="text-base font-bold text-[#0f2942] leading-snug mt-0.5">
+                            {scen.name}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => handleStartRename(scen)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#0f2942] hover:bg-slate-100"
+                            title="Rename scenario"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          {!scen.is_template && (
+                            <button
+                              onClick={() => handleDeleteScenario(scen.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                              title="Delete scenario"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-600 mt-3 min-h-[36px]">
+                    {scen.description || 'Multi-lever campus emission abatement model.'}
+                  </p>
+
+                  <div className="mt-4 p-3 rounded-xl bg-[#eef4fb] border border-[#dce9f8] flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-600 flex items-center gap-1">
+                      <TrendingDown className="w-3.5 h-3.5 text-[#f97316]" />
+                      Net Reduction
+                    </span>
+                    <span className="text-lg font-bold font-mono text-[#ea580c]">
+                      -{redPct.toFixed(1)}%
+                    </span>
+                  </div>
+
+                  <div className="mt-3 space-y-2 text-xs">
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-500">Carbon Saved</span>
+                      <span className="font-mono font-semibold text-[#0f2942]">
+                        {Math.round(savedKg).toLocaleString()} kg
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-500 flex items-center gap-1">
+                        <DollarSign className="w-3 h-3" /> Est. CAPEX
+                      </span>
+                      <span className="font-mono font-semibold text-[#0f2942]">
+                        ${Number(scen.estimated_cost_usd || 0).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-500 flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> Payback Window
+                      </span>
+                      <span className="font-mono font-semibold text-[#0f2942]">
+                        {scen.payback_years ? `${scen.payback_years} yrs` : 'N/A'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                  <span>Elec -{scen.adjustments?.electricity_percent || 0}%</span>
+                  <span>Fleet -{scen.adjustments?.transport_percent || 0}%</span>
+                  <span className="text-[#f97316] font-semibold inline-flex items-center gap-0.5">
+                    Inspect <ArrowUpRight className="w-3 h-3" />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── GEMINI EXECUTIVE SYNTHESIS BRIEF ─────────────────────────── */}
+      {analysisText && (
+        <div className="bg-white border border-[#cde0f5] border-l-4 border-l-[#f97316] rounded-2xl p-6 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#f97316]" />
+              <h2 className="text-base font-bold text-[#0f2942]">
+                Gemini Capital Allocation & Strategy Review
+              </h2>
+            </div>
+            <div className="text-xs font-mono text-slate-500">
+              {analysisMeta.provider || 'Gemini AI'}
+              {analysisMeta.time ? ` · ${new Date(analysisMeta.time).toLocaleTimeString()}` : ''}
+            </div>
+          </div>
+          <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+            {analysisText}
+          </div>
+        </div>
+      )}
+
+      {/* ── COMPARISON DECISION MATRIX ───────────────────────────────── */}
+      <div className="bg-white border border-[#cde0f5] rounded-2xl overflow-hidden shadow-sm">
+        <div className="px-6 py-4 border-b border-[#e5eef9] bg-[#f8fbff]">
+          <h2 className="text-base font-bold text-[#0f2942]">Decision Matrix Ledger</h2>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-slate-900/80 text-slate-400 border-b border-emerald-500/20">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#eef4fb] text-xs uppercase tracking-wider text-slate-600">
               <tr>
-                <th className="p-3">Scenario Title</th>
-                <th className="p-3">Estimated Output</th>
-                <th className="p-3">Carbon Saved</th>
-                <th className="p-3">Reduction %</th>
-                <th className="p-3">Est. Capital ($)</th>
-                <th className="p-3">Payback Period</th>
-                <th className="p-3 text-right">Actions</th>
+                <th className="px-6 py-3 font-semibold">Scenario</th>
+                <th className="px-4 py-3 font-semibold">Electricity Cut</th>
+                <th className="px-4 py-3 font-semibold">Transport Cut</th>
+                <th className="px-4 py-3 font-semibold">Waste Diversion</th>
+                <th className="px-4 py-3 font-semibold">Projected Output</th>
+                <th className="px-6 py-3 font-semibold text-right">Reduction</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
-              {scenarios.map((scen) => (
-                <tr key={scen.id} className="hover:bg-slate-900/40 transition-colors">
-                  <td className="p-3">
-                    <span className="font-bold text-slate-100 block">{scen.name}</span>
-                    <span className="text-[10px] text-slate-500 block">{scen.description}</span>
+            <tbody className="divide-y divide-slate-100">
+              {scenarios.map((s) => (
+                <tr
+                  key={s.id}
+                  onClick={() => setSelectedScenarioId(s.id)}
+                  className={`cursor-pointer transition-colors ${
+                    s.id === selectedScenarioId ? 'bg-orange-50/60' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <td className="px-6 py-3.5 font-semibold text-[#0f2942]">{s.name}</td>
+                  <td className="px-4 py-3.5 font-mono text-slate-600">
+                    -{s.adjustments?.electricity_percent ?? 0}%
                   </td>
-                  <td className="p-3 font-semibold text-white">
-                    {(scen.calculated?.simulated_emissions_kg || 0).toLocaleString()} kg
+                  <td className="px-4 py-3.5 font-mono text-slate-600">
+                    -{s.adjustments?.transport_percent ?? 0}%
                   </td>
-                  <td className="p-3 text-emerald-400 font-bold">
-                    -{(scen.calculated?.carbon_saved_kg || 0).toLocaleString()} kg
+                  <td className="px-4 py-3.5 font-mono text-slate-600">
+                    -{Math.round(
+                      ((s.adjustments?.food_waste_percent ?? 0) +
+                        (s.adjustments?.plastic_waste_percent ?? 0) +
+                        (s.adjustments?.paper_waste_percent ?? 0)) /
+                        3
+                    )}% avg
                   </td>
-                  <td className="p-3">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-                      -{scen.calculated?.reduction_percentage || 0}%
-                    </span>
+                  <td className="px-4 py-3.5 font-mono text-[#0f2942]">
+                    {Math.round(s.calculated?.simulated_emissions_kg ?? 0).toLocaleString()} kg
                   </td>
-                  <td className="p-3 text-slate-300">
-                    {scen.estimated_cost_usd ? `$${scen.estimated_cost_usd.toLocaleString()}` : '—'}
-                  </td>
-                  <td className="p-3 text-slate-400">
-                    {scen.payback_years ? `${scen.payback_years} yrs` : '—'}
-                  </td>
-                  <td className="p-3 text-right">
-                    {!scen.is_template && (
-                      <button
-                        onClick={() => handleDeleteScenario(scen.id)}
-                        className="p-1.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition-colors"
-                        title="Delete Scenario"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                  <td className="px-6 py-3.5 font-mono font-bold text-right text-[#ea580c]">
+                    -{(s.calculated?.reduction_percentage ?? 0).toFixed(1)}%
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </div>
-
-      {/* ── COMPARISON CHARTS ROW ─────────────────────────────────────── */}
-      <div className="glass-card p-6 space-y-4">
-        <h3 className="text-sm font-bold text-white flex items-center justify-between">
-          <span>Carbon Abatement Comparison (kg CO₂e Saved)</span>
-          <span className="text-xs font-mono text-emerald-400">Deterministic Model</span>
-        </h3>
-
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 25 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(16, 185, 129, 0.1)" />
-              <XAxis dataKey="name" stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} angle={-15} textAnchor="end" />
-              <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                  border: '1px solid rgba(16, 185, 129, 0.3)',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  color: '#f8fafc',
-                }}
-              />
-              <Bar dataKey="carbon_saved" name="Carbon Saved (kg CO₂e)" fill="#10b981" radius={[4, 4, 0, 0]}>
-                {chartData.map((_, index) => (
-                  <Cell key={`cell-${index}`} fill={index === 3 ? '#34d399' : '#059669'} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* ── GEMINI AI SCENARIO ANALYZER PANEL ─────────────────────────── */}
-      <div className="glass-card p-6 sm:p-8 space-y-6 border-emerald-500/40 bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950/30">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-emerald-500/20 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <Sparkles className="w-5 h-5 animate-pulse" />
-            </div>
-            <div>
-              <h3 className="text-lg font-black text-white">Gemini Scenario Advisory Panel</h3>
-              <p className="text-xs text-slate-400 font-mono">
-                Answering strategic institutional decarbonization questions based on calculated outcomes.
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={handleAnalyzeScenarios}
-            disabled={isAnalyzing}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider flex items-center gap-2 hover:brightness-110 active:scale-95 shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
-            {isAnalyzing ? 'Evaluating Matrices...' : 'Refresh AI Analysis'}
-          </button>
-        </div>
-
-        {/* AI Content Area */}
-        {isAnalyzing ? (
-          <div className="p-12 flex flex-col items-center justify-center text-center space-y-3">
-            <div className="w-10 h-10 border-2 border-emerald-500/20 border-t-emerald-400 rounded-full animate-spin" />
-            <p className="text-xs font-mono text-emerald-400">
-              Synthesizing baseline vs. 4 scenario models through Gemini 1.5...
-            </p>
-          </div>
-        ) : aiAnalysis ? (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-4"
-          >
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pb-2 border-b border-slate-800">
-              <span>Analysis Provider: <strong className="text-emerald-400">{aiProvider || 'gemini-flash-lite-latest'}</strong></span>
-              <span>Timestamp: {lastAnalysisTime ? new Date(lastAnalysisTime).toLocaleTimeString() : 'Current'}</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/20 space-y-2">
-              {renderAnalysisMarkdown(aiAnalysis)}
-            </div>
-          </motion.div>
-        ) : (
-          <div className="p-10 rounded-2xl bg-slate-950/60 border border-dashed border-slate-800 text-center space-y-3">
-            <Sparkles className="w-8 h-8 text-slate-600 mx-auto" />
-            <p className="text-xs font-mono text-slate-400">
-              Click &quot;Analyze My Scenarios with Gemini&quot; above to generate answers to the 7 key institutional questions.
-            </p>
-          </div>
-        )}
       </div>
     </div>
   );

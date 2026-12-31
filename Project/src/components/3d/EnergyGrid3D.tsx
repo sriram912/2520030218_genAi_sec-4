@@ -56,6 +56,7 @@ export default function EnergyGrid3D({
   }, []);
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime() * flowSpeed;
 
     // Pulse transformer coils

@@ -27,6 +27,7 @@ export default function WasteSegregation3D({
 
   // Circular loop animation
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
 
     if (loopRef.current) {

@@ -35,6 +35,7 @@ export default function TransitFleet3D({
   const emissionIntensity = isElectric ? 0.3 : isDiesel ? 0.9 : 0.6;
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime() * 0.85;
 
     // Rotate bus along track

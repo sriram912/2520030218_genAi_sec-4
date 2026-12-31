@@ -21,6 +21,7 @@ export default function ReportBinder3D({
   const ringsRef = useRef<THREE.Group>(null);
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
 
     // Gentle dossier tilt

@@ -75,6 +75,7 @@ export default function CarbonSphere3D({
   }, [normalizedRadius, scope1Ratio, scope3Ratio]);
 
   useFrame(({ clock }) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t = clock.getElapsedTime();
 
     // Pulse core

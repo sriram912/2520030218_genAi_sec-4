@@ -18,9 +18,15 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
 async function fetchJSON<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('greencampus_auth_token') : null;
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(`${API_BASE}${url}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+      ...(options?.headers as Record<string, string> | undefined),
+    },
   });
   if (!res.ok) {
     const error = await res.json().catch(() => ({ error: res.statusText }));
@@ -36,6 +42,11 @@ export const api = {
   saveActivity: (activity: CampusActivity) =>
     fetchJSON<CampusActivity>('/api/activities', {
       method: 'POST',
+      body: JSON.stringify(activity),
+    }),
+  updateActivity: (id: number, activity: Partial<CampusActivity>) =>
+    fetchJSON<CampusActivity>(`/api/activities/${id}`, {
+      method: 'PUT',
       body: JSON.stringify(activity),
     }),
   deleteActivity: (id: number) =>
@@ -88,6 +99,11 @@ export const api = {
   saveScenario: (scenario: Partial<Scenario>) =>
     fetchJSON<Scenario>('/api/scenarios', {
       method: 'POST',
+      body: JSON.stringify(scenario),
+    }),
+  updateScenario: (id: string, scenario: Partial<Scenario>) =>
+    fetchJSON<Scenario>(`/api/scenarios/${id}`, {
+      method: 'PUT',
       body: JSON.stringify(scenario),
     }),
   deleteScenario: (id: string) =>
@@ -207,4 +223,9 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getBuildingRankings: () => fetchJSON<BuildingRanking[]>('/api/buildings/rankings'),
+  analyzeActionFollowup: () =>
+    fetchJSON<{ provider: string; analysis: string; delta_kg?: number; completed_count?: number }>(
+      '/api/ai/action-followup',
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
 };

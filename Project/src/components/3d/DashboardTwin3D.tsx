@@ -2,18 +2,27 @@ import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Float, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { Building } from '../../types';
 
 interface DashboardTwin3DProps {
+  buildings?: Building[];
   totalEmissions?: number;
   totalEnergy?: number;
   interactive?: boolean;
   scale?: number;
-  onBuildingSelect?: (buildingName: string) => void;
+  onBuildingSelect?: (buildingId: number, buildingName: string) => void;
 }
 
+const DEFAULT_TWIN_LAYOUT = [
+  { id: 1, name: 'Science Building', pos: [-1.4, 0.45, -0.9], size: [0.9, 0.9, 0.9], color: '#38bdf8' },
+  { id: 2, name: 'Engineering Block', pos: [1.3, 0.6, -0.8], size: [0.8, 1.2, 0.8], color: '#10b981' },
+  { id: 3, name: 'Library', pos: [-1.2, 0.35, 1.1], size: [1.1, 0.7, 0.8], color: '#34d399' },
+  { id: 4, name: 'Student Center', pos: [1.2, 0.4, 1.0], size: [0.9, 0.8, 0.9], color: '#fbbf24' },
+  { id: 5, name: 'Administration', pos: [0, 0.5, 0], size: [0.75, 1.0, 0.75], color: '#a855f7' },
+];
+
 export default function DashboardTwin3D({
-  totalEmissions = 45200,
-  totalEnergy = 108400,
+  buildings: liveBuildings,
   interactive = true,
   scale = 1.0,
   onBuildingSelect,
@@ -22,24 +31,29 @@ export default function DashboardTwin3D({
   const metricNodesRef = useRef<THREE.Group>(null);
   const [hoveredBuilding, setHoveredBuilding] = useState<string | null>(null);
 
-  // Buildings layout on the digital twin platform
-  const buildings = [
-    { name: 'Science Complex', pos: [-1.4, 0.45, -0.9], size: [0.9, 0.9, 0.9], color: '#38bdf8', score: 78, kwh: 34200 },
-    { name: 'Engineering Hall', pos: [1.3, 0.6, -0.8], size: [0.8, 1.2, 0.8], color: '#10b981', score: 86, kwh: 28400 },
-    { name: 'Main Library', pos: [-1.2, 0.35, 1.1], size: [1.1, 0.7, 0.8], color: '#34d399', score: 92, kwh: 14100 },
-    { name: 'Student Union', pos: [1.2, 0.4, 1.0], size: [0.9, 0.8, 0.9], color: '#fbbf24', score: 81, kwh: 18900 },
-    { name: 'Administration', pos: [0, 0.5, 0], size: [0.75, 1.0, 0.75], color: '#a855f7', score: 89, kwh: 12800 },
-  ];
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const buildings = DEFAULT_TWIN_LAYOUT.map((slot, idx) => {
+    const live = liveBuildings?.[idx];
+    return {
+      ...slot,
+      id: live?.id ?? slot.id,
+      name: live?.name ?? slot.name,
+      score: live?.sustainability_score ?? 75,
+      kwh: live?.latest_electricity ?? 12000,
+    };
+  });
 
   useFrame(({ clock }) => {
+    if (prefersReducedMotion) return;
     const t = clock.getElapsedTime();
 
-    // Pulse nexus core
     if (nexusRef.current) {
       nexusRef.current.rotation.y = t * 0.15;
     }
 
-    // Orbit floating metric nodes
     if (metricNodesRef.current) {
       metricNodesRef.current.rotation.y = -t * 0.25;
     }
@@ -110,7 +124,7 @@ export default function DashboardTwin3D({
                 setHoveredBuilding(b.name);
               }}
               onPointerOut={() => setHoveredBuilding(null)}
-              onClick={() => onBuildingSelect?.(b.name)}
+              onClick={() => onBuildingSelect?.(b.id, b.name)}
             >
               {/* Building structure */}
               <mesh position={[0, isHov ? 0.15 : 0, 0]}>

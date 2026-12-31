@@ -10,6 +10,8 @@ interface SceneSetupProps {
   autoRotate?: boolean;
   minDistance?: number;
   maxDistance?: number;
+  targetPosition?: [number, number, number];
+  lightMode?: 'night' | 'daylight';
 }
 
 export default function SceneSetup({
@@ -19,74 +21,98 @@ export default function SceneSetup({
   autoRotate = false,
   minDistance = 3,
   maxDistance = 35,
+  targetPosition,
+  lightMode = 'night',
 }: SceneSetupProps) {
   const pointLightRef = useRef<THREE.PointLight>(null);
+  const controlsRef = useRef<any>(null);
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  useFrame(({ clock }) => {
-    if (prefersReducedMotion || !pointLightRef.current) return;
-    const t = clock.getElapsedTime();
-    pointLightRef.current.intensity = 0.4 + Math.sin(t * 0.8) * 0.1;
+  useFrame(({ clock }, delta) => {
+    if (prefersReducedMotion) {
+      if (controlsRef.current && targetPosition) {
+        controlsRef.current.target.set(...targetPosition);
+        controlsRef.current.update();
+      }
+      return;
+    }
+
+    if (pointLightRef.current) {
+      const t = clock.getElapsedTime();
+      pointLightRef.current.intensity = 0.45 + Math.sin(t * 0.8) * 0.1;
+    }
+
+    if (controlsRef.current && targetPosition) {
+      controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetPosition[0], 5, delta);
+      controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetPosition[1], 5, delta);
+      controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetPosition[2], 5, delta);
+      controlsRef.current.update();
+    }
   });
 
   return (
     <>
-      {/* Ambient fill light */}
-      <ambientLight intensity={0.4} color="#ffffff" />
+      {lightMode === 'daylight' && <color attach="background" args={['#dbe7ef']} />}
+      <ambientLight intensity={lightMode === 'daylight' ? 0.85 : 0.48} color="#ffffff" />
+      {lightMode === 'daylight' && (
+        <hemisphereLight args={['#f0f7fc', '#dfd5c3', 0.6]} />
+      )}
 
-      {/* Main directional light with shadows */}
       <directionalLight
-        position={[8, 12, 8]}
-        intensity={0.9}
+        position={[10, 14, 11]}
+        intensity={lightMode === 'daylight' ? 1.3 : 1.05}
+        color={lightMode === 'daylight' ? '#fff7ed' : '#ffffff'}
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-camera-far={50}
-        shadow-camera-left={-15}
-        shadow-camera-right={15}
-        shadow-camera-top={15}
-        shadow-camera-bottom={-15}
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
+        shadow-camera-far={55}
+        shadow-camera-left={-18}
+        shadow-camera-right={18}
+        shadow-camera-top={18}
+        shadow-camera-bottom={-18}
         shadow-bias={-0.0001}
       />
 
-      {/* Emerald accent point light */}
       <pointLight
         ref={pointLightRef}
-        position={[0, 4, 0]}
-        color="#10b981"
-        intensity={0.5}
-        distance={25}
+        position={[0, 5, 0]}
+        color={lightMode === 'daylight' ? '#fef3c7' : '#10b981'}
+        intensity={lightMode === 'daylight' ? 0.25 : 0.5}
+        distance={28}
         decay={2}
       />
 
-      {/* Optional fog */}
-      {fog && <fog attach="fog" args={['#030712', 18, 55]} />}
+      {fog && (
+        <fog
+          attach="fog"
+          args={lightMode === 'daylight' ? ['#e6ebe3', 28, 72] : ['#030712', 20, 58]}
+        />
+      )}
 
-      {/* Optional star field */}
       {enableStars && (
         <Stars
           radius={100}
           depth={50}
-          count={2500}
+          count={1800}
           factor={4}
           fade
-          speed={prefersReducedMotion ? 0 : 0.8}
+          speed={prefersReducedMotion ? 0 : 0.7}
         />
       )}
 
-      {/* Optional orbit controls */}
       {enableControls && (
         <OrbitControls
+          ref={controlsRef}
           enableDamping
           dampingFactor={0.05}
           minDistance={minDistance}
           maxDistance={maxDistance}
           maxPolarAngle={Math.PI / 2.15}
-          autoRotate={autoRotate}
-          autoRotateSpeed={0.6}
+          autoRotate={autoRotate && !prefersReducedMotion}
+          autoRotateSpeed={0.55}
         />
       )}
     </>

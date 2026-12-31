@@ -1,12 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
-import { Canvas } from '@react-three/fiber';
-import Earth3D from '../components/3d/Earth3D';
-import CampusModel3D from '../components/3d/CampusModel3D';
-import FloatingParticles from '../components/3d/FloatingParticles';
-import SceneSetup from '../components/3d/SceneSetup';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { CanvasErrorBoundary, CanvasLoadingFallback } from '../components/3d/CanvasContainer';
+import type { LandingViewMode } from '../components/3d/LandingHero3D';
 import { api } from '../utils/api';
 import { CampusSummary, Building } from '../types';
 import {
@@ -24,43 +22,35 @@ import {
   ChevronDown,
 } from 'lucide-react';
 
+gsap.registerPlugin(ScrollTrigger);
+
+const LandingHero3D = lazy(() => import('../components/3d/LandingHero3D'));
+
 export default function LandingPage() {
   const navigate = useNavigate();
-  const [active3DView, setActive3DView] = useState<'earth' | 'campus'>('earth');
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [active3DView, setActive3DView] = useState<LandingViewMode>('hybrid');
   const [summaryData, setSummaryData] = useState<CampusSummary | null>(null);
   const [buildings, setBuildings] = useState<Building[]>([]);
+  const [storageMode, setStorageMode] = useState<string>('checking');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
     async function loadData() {
       try {
-        const [sumRes, bldRes] = await Promise.all([
+        const [sumRes, bldRes, healthRes] = await Promise.all([
           api.getCampusSummary().catch(() => null),
           api.getBuildings().catch(() => []),
+          api.getDatabaseHealth().catch(() => null),
         ]);
-        if (isMounted) {
-          if (sumRes && sumRes.latest) {
-            setSummaryData(sumRes.latest);
-          } else {
-            // Default baseline if API is booting
-            setSummaryData({
-              month: '2024-12',
-              total_electricity_kwh: 68420,
-              total_emissions_kg_co2: 32640,
-              total_water_gallons: 142000,
-              total_waste_tons: 24.5,
-              total_recycled_tons: 10.2,
-              renewable_percentage: 28.4,
-              campus_sustainability_score: 74.2,
-            });
-          }
-          if (bldRes && bldRes.length > 0) {
-            setBuildings(bldRes);
-          }
-        }
+        if (!isMounted) return;
+
+        if (sumRes?.latest) setSummaryData(sumRes.latest);
+        if (Array.isArray(bldRes) && bldRes.length > 0) setBuildings(bldRes);
+        if (healthRes?.storage_mode) setStorageMode(healthRes.storage_mode);
       } catch (err) {
-        console.warn('Backend initializing, using calibrated campus baseline', err);
+        console.warn('Landing telemetry check notice:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -71,312 +61,297 @@ export default function LandingPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const ctx = gsap.context(() => {
+      gsap.from('.cinema-reveal', {
+        y: 34,
+        opacity: 0,
+        duration: 0.85,
+        stagger: 0.12,
+        ease: 'power3.out',
+        clearProps: 'transform',
+        scrollTrigger: {
+          trigger: '.cinema-bento',
+          start: 'top 85%',
+          once: true,
+        },
+      });
+    }, pageRef);
+
+    return () => ctx.revert();
+  }, []);
+
+  const buildingCount = buildings.length;
+
   return (
-    <div className="relative w-full overflow-hidden">
-      {/* ── HERO SECTION WITH 3D CANVAS BACKGROUND ─────────────────── */}
-      <section className="relative w-full min-h-[92vh] flex items-center justify-center">
-        {/* Fullscreen 3D Scene */}
+    <div ref={pageRef} className="relative w-full bg-[#03120c] text-emerald-50 overflow-hidden">
+      {/* ── LAYERED ATMOSPHERIC CINEMA HERO ──────────────────────────── */}
+      <section className="relative w-full min-h-[92vh] flex items-center">
+        {/* Background Atmospheric Lighting */}
+        <div
+          className="absolute -top-32 -left-32 w-[620px] h-[620px] rounded-full pointer-events-none blur-[140px] opacity-30"
+          style={{ background: 'radial-gradient(circle, #84cc16 0%, #059669 45%, transparent 75%)' }}
+        />
+
+        {/* Full-bleed 3D Earth + Sustainable Campus Canvas */}
         <div className="absolute inset-0 z-0">
           <CanvasErrorBoundary>
-            <React.Suspense fallback={<CanvasLoadingFallback text="Initializing 3D World..." />}>
-              <Canvas
-                camera={{
-                  position: active3DView === 'earth' ? [0, 0, 3.8] : [14, 11, 14],
-                  fov: active3DView === 'earth' ? 45 : 42,
-                }}
-                gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
-              >
-                <SceneSetup
-                  enableControls={true}
-                  enableStars={true}
-                  fog={active3DView === 'campus'}
-                  autoRotate={active3DView === 'campus'}
-                  minDistance={active3DView === 'earth' ? 2 : 6}
-                  maxDistance={active3DView === 'earth' ? 7 : 35}
-                />
-
-                {/* Ambient floating environmental particles */}
-                <FloatingParticles count={140} area={18} speed={0.3} />
-
-                {/* Toggleable 3D Earth vs Miniature 3D Campus */}
-                {active3DView === 'earth' ? (
-                  <Earth3D scale={1.35} rotationSpeed={0.0018} showAtmosphere={true} />
-                ) : (
-                  <group position={[0, -1, 0]}>
-                    <CampusModel3D
-                      miniature={true}
-                      buildingData={buildings}
-                      onBuildingClick={(id) => navigate(`/campus?building=${id}`)}
-                    />
-                  </group>
-                )}
-              </Canvas>
-            </React.Suspense>
+            <Suspense fallback={<CanvasLoadingFallback text="Rendering Planetary Twin..." />}>
+              <LandingHero3D
+                viewMode={active3DView}
+                buildings={buildings}
+                onBuildingClick={(id) => navigate(`/campus?building=${id}`)}
+              />
+            </Suspense>
           </CanvasErrorBoundary>
-
-          {/* Radial gradient vignette overlay so text is crystal clear */}
-          <div className="absolute inset-0 bg-radial-vignette pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#020c08]/95 via-[#03120c]/65 to-transparent pointer-events-none" />
+          <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#03120c] to-transparent pointer-events-none" />
         </div>
 
-        {/* 3D Scene Switcher Floating Badge in Top Right */}
-        <div className="absolute top-6 right-6 z-20 flex items-center bg-slate-950/80 border border-emerald-500/30 rounded-xl p-1 backdrop-blur-md shadow-xl">
-          <button
-            onClick={() => setActive3DView('earth')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              active3DView === 'earth'
-                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5" />
-            3D Earth
-          </button>
-          <button
-            onClick={() => setActive3DView('campus')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              active3DView === 'campus'
-                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5" />
-            3D Campus
-          </button>
-        </div>
-
-        {/* Hero Overlay Content */}
-        <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center pt-8 pointer-events-none">
-          {/* Badge */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/80 border border-emerald-500/30 text-emerald-300 text-xs font-mono mb-6 backdrop-blur-md shadow-lg pointer-events-auto"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            <span>AI-Driven Campus Carbon Intelligence</span>
-          </motion.div>
-
-          {/* Main Title */}
-          <motion.h1
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.1 }}
-            className="text-5xl sm:text-7xl lg:text-8xl font-black tracking-tight text-white mb-6"
-          >
-            Next-Gen <br className="hidden sm:inline" />
-            <span className="gradient-text drop-shadow-[0_0_35px_rgba(16,185,129,0.35)]">
-              GreenCampus
-            </span>
-          </motion.h1>
-
-          {/* Subtitle Description */}
-          <motion.p
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2 }}
-            className="max-w-2xl mx-auto text-base sm:text-lg text-slate-300 mb-10 leading-relaxed font-normal"
-          >
-            An immersive 3D digital twin platform monitoring college energy consumption, 
-            auditable carbon footprints, and deterministic What-If simulation with Gemini AI.
-          </motion.p>
-
-          {/* Action CTAs */}
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.3 }}
-            className="flex flex-col sm:flex-row items-center justify-center gap-4 pointer-events-auto"
-          >
-            <Link
-              to="/dashboard"
-              className="w-full sm:w-auto px-8 py-4 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 text-slate-950 shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 group"
+        {/* 3D Camera Mode Floating Pill (Top Right) */}
+        <div className="absolute top-6 right-6 z-20 flex items-center bg-[#041a11]/90 border border-lime-400/30 rounded-full p-1 backdrop-blur-md shadow-xl">
+          {[
+            { id: 'hybrid' as LandingViewMode, label: 'Orbit + Campus', icon: Layers },
+            { id: 'earth' as LandingViewMode, label: 'Planet', icon: Globe },
+            { id: 'campus' as LandingViewMode, label: 'Campus', icon: Compass },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setActive3DView(id)}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono transition-all ${
+                active3DView === id
+                  ? 'bg-lime-400 text-slate-950 font-bold shadow-md shadow-lime-400/20'
+                  : 'text-emerald-200/75 hover:text-white'
+              }`}
             >
-              <span>Explore Dashboard</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </Link>
-
-            <Link
-              to="/campus"
-              className="w-full sm:w-auto px-8 py-4 rounded-xl font-bold text-sm bg-slate-900/80 hover:bg-slate-800/80 text-emerald-300 border border-emerald-500/30 backdrop-blur-md shadow-lg hover:border-emerald-400 transition-all flex items-center justify-center gap-2"
-            >
-              <Compass className="w-4 h-4 text-emerald-400" />
-              <span>Launch 3D Campus Explorer</span>
-            </Link>
-          </motion.div>
-
-          {/* Interactive Hint Indicator */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 1, duration: 1 }}
-            className="mt-12 flex items-center justify-center gap-2 text-xs font-mono text-slate-400"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-            <span>Click & Drag to rotate 3D view • Scroll to zoom</span>
-          </motion.div>
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Scroll down pill */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 text-slate-500 text-xs font-mono animate-bounce">
-          <span>SCROLL FOR INTELLIGENCE</span>
-          <ChevronDown className="w-4 h-4 text-emerald-400" />
+        {/* Left-Aligned Cinematic Editorial Copy */}
+        <div className="relative z-10 max-w-7xl mx-auto w-full px-6 sm:px-10 lg:px-12 py-16 pointer-events-none">
+          <div className="max-w-2xl space-y-7">
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6 }}
+              className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-lime-400/10 border border-lime-400/30 text-lime-300 text-xs font-mono pointer-events-auto"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  storageMode === 'mysql_connected' ? 'bg-lime-400 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span>PLANETARY & INSTITUTIONAL CARBON INTELLIGENCE</span>
+            </motion.div>
+
+            <motion.h1
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.75, delay: 0.08 }}
+              className="font-space text-5xl sm:text-7xl lg:text-[5.2rem] font-bold tracking-[-0.04em] leading-[0.95] text-white"
+            >
+              Decarbonize <br />
+              Every Campus <br />
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-lime-300 via-emerald-300 to-teal-300">
+                Kilowatt.
+              </span>
+            </motion.h1>
+
+            <motion.p
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.75, delay: 0.16 }}
+              className="text-base sm:text-lg text-emerald-100/75 leading-relaxed max-w-xl"
+            >
+              A spatial 3D digital twin uniting real-time electricity metering, verified EPA Scope 1–3
+              arithmetic, persistent MySQL telemetry, and tool-grounded Gemini engineering intelligence.
+            </motion.p>
+
+            {/* Cinematic CTAs */}
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.75, delay: 0.24 }}
+              className="flex flex-wrap items-center gap-4 pt-2 pointer-events-auto"
+            >
+              <Link
+                to="/dashboard"
+                className="px-7 py-4 rounded-full font-bold text-sm bg-lime-400 text-slate-950 hover:bg-lime-300 shadow-lg shadow-lime-400/20 hover:scale-[1.03] active:scale-95 transition-all flex items-center gap-2.5 group"
+              >
+                <span>Explore Command Centre</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </Link>
+
+              <Link
+                to="/campus"
+                className="px-7 py-4 rounded-full font-semibold text-sm bg-white/5 hover:bg-white/10 text-emerald-100 border border-emerald-400/30 backdrop-blur-md transition-all flex items-center gap-2"
+              >
+                <Compass className="w-4 h-4 text-lime-400" />
+                <span>Open 3D Campus Map</span>
+              </Link>
+            </motion.div>
+
+            {/* Minimal Live Telemetry Ribbon */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.45, duration: 0.8 }}
+              className="pt-6 border-t border-emerald-400/15 grid grid-cols-3 gap-6 max-w-lg pointer-events-auto"
+            >
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-300/60">
+                  Net Footprint
+                </div>
+                <div className="text-xl sm:text-2xl font-bold font-space text-white mt-0.5">
+                  {summaryData ? `${summaryData.total_emissions_kg_co2.toLocaleString()} kg` : loading ? '...' : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-300/60">
+                  Solar Share
+                </div>
+                <div className="text-xl sm:text-2xl font-bold font-space text-lime-300 mt-0.5">
+                  {summaryData ? `${summaryData.renewable_percentage}%` : loading ? '...' : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-300/60">
+                  Facilities Live
+                </div>
+                <div className="text-xl sm:text-2xl font-bold font-space text-white mt-0.5">
+                  {buildingCount > 0 ? buildingCount : loading ? '...' : '—'}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 text-[11px] font-mono text-emerald-300/60">
+          <span>Scroll to explore architecture</span>
+          <ChevronDown className="w-4 h-4 text-lime-400 animate-bounce" />
         </div>
       </section>
 
-      {/* ── FLOATING CAMPUS STATS BAR (REAL DATA) ────────────────────── */}
-      <section className="relative z-10 -mt-8 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-2xl bg-slate-900/80 border border-emerald-500/20 backdrop-blur-xl shadow-2xl">
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-emerald-500/10 flex flex-col">
-            <span className="text-xs font-mono text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-              <TrendingDown className="w-3.5 h-3.5 text-emerald-400" />
-              Total Footprint
+      {/* ── ASYMMETRIC BENTO SHOWCASE (NO GENERIC 3-CARD ROW) ─────────── */}
+      <section className="cinema-bento relative z-10 max-w-7xl mx-auto px-6 sm:px-10 lg:px-12 py-24 space-y-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-emerald-500/20 pb-8">
+          <div>
+            <span className="text-xs font-mono uppercase tracking-[0.25em] text-lime-400 block mb-2">
+              System Architecture
             </span>
-            <span className="text-2xl sm:text-3xl font-black text-white">
-              {(summaryData?.total_emissions_kg_co2 ?? 32640).toLocaleString()}{' '}
-              <span className="text-xs font-normal text-emerald-400">kg CO₂</span>
-            </span>
-            <span className="text-[11px] text-slate-500 mt-1 font-mono">
-              EPA eGRID Verified Output
-            </span>
+            <h2 className="font-space text-3xl sm:text-5xl font-bold tracking-tight text-white">
+              Four Pillars. One Auditable Twin.
+            </h2>
           </div>
-
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-emerald-500/10 flex flex-col">
-            <span className="text-xs font-mono text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-emerald-400" />
-              Electricity Usage
-            </span>
-            <span className="text-2xl sm:text-3xl font-black text-white">
-              {(summaryData?.total_electricity_kwh ?? 68420).toLocaleString()}{' '}
-              <span className="text-xs font-normal text-emerald-400">kWh</span>
-            </span>
-            <span className="text-[11px] text-slate-500 mt-1 font-mono">
-              Across 10 Monitored Facilities
-            </span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-emerald-500/10 flex flex-col">
-            <span className="text-xs font-mono text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              Renewable Share
-            </span>
-            <span className="text-2xl sm:text-3xl font-black text-emerald-400">
-              {summaryData?.renewable_percentage ?? 28.4}%
-            </span>
-            <span className="text-[11px] text-slate-500 mt-1 font-mono">
-              Solar Canopies & Rooftops
-            </span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-emerald-500/10 flex flex-col">
-            <span className="text-xs font-mono text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-              Sustainability Index
-            </span>
-            <span className="text-2xl sm:text-3xl font-black text-white">
-              {summaryData?.campus_sustainability_score ?? 74.2}
-              <span className="text-xs font-normal text-slate-400">/100</span>
-            </span>
-            <span className="text-[11px] text-emerald-400/90 mt-1 font-mono">
-              Rank: Platinum Eco-Standard
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* ── KEY CAPABILITIES SHOWCASE ─────────────────────────────────── */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
-        <div className="text-center max-w-3xl mx-auto mb-16">
-          <h2 className="text-xs font-mono uppercase tracking-widest text-emerald-400 mb-2">
-            Integrated Sustainability Architecture
-          </h2>
-          <p className="text-3xl sm:text-4xl font-extrabold text-white">
-            Engineering Environmental Intelligence
-          </p>
-          <p className="text-slate-400 text-sm mt-3">
-            Combining spatial 3D visualization, deterministic carbon arithmetic, and generative AI 
-            to drive zero-emission campus milestones.
+          <p className="text-sm text-emerald-100/70 max-w-md">
+            Every visualization links directly to deterministic emission factor tables and MySQL 8.0 records—zero fabricated AI math.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {/* Card 1: 3D Campus Explorer */}
-          <div className="glass-card p-8 relative group overflow-hidden">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-6 group-hover:scale-110 transition-transform">
-              <Compass className="w-6 h-6" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Wide Spotlight Block (7 Cols) */}
+          <div className="cinema-reveal lg:col-span-7 rounded-3xl p-8 sm:p-10 bg-gradient-to-br from-[#082419] via-[#051a12] to-[#03120c] border border-lime-400/20 flex flex-col justify-between min-h-[320px] relative overflow-hidden">
+            <div className="max-w-lg space-y-4 relative z-10">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-lime-400/15 text-lime-300 text-xs font-mono">
+                <Compass className="w-3.5 h-3.5" />
+                <span>Spatial Digital Twin</span>
+              </div>
+              <h3 className="font-space text-2xl sm:text-3xl font-bold text-white">
+                Interactive 3D Campus Cartography & Heatmaps
+              </h3>
+              <p className="text-sm text-emerald-100/75 leading-relaxed">
+                Orbit 10 campus facilities in real time, toggle Scope 2 carbon intensity and kWh overlays,
+                benchmark EUI intensity, and review targeted Gemini engineering retrofits per building.
+              </p>
             </div>
-            <h3 className="text-xl font-bold text-white mb-2">Interactive 3D Campus Explorer</h3>
-            <p className="text-slate-400 text-sm leading-relaxed mb-6">
-              Inspect an architectural 3D isometric twin of campus facilities. Rotate, zoom, and select individual 
-              buildings to review live electricity, carbon footprint, and solar yields.
-            </p>
-            <Link
-              to="/campus"
-              className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-emerald-400 hover:text-emerald-300"
-            >
-              <span>Explore 3D Facilities</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="pt-6 relative z-10">
+              <Link
+                to="/campus"
+                className="inline-flex items-center gap-2 text-xs font-mono font-bold text-lime-300 hover:text-lime-200"
+              >
+                <span>Open 3D Campus Map</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
           </div>
 
-          {/* Card 2: AI Sustainability Assistant */}
-          <div className="glass-card p-8 relative group overflow-hidden">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-6 group-hover:scale-110 transition-transform">
-              <Cpu className="w-6 h-6" />
+          {/* Right Stacked Modules (5 Cols) */}
+          <div className="lg:col-span-5 flex flex-col gap-6">
+            <div className="cinema-reveal flex-1 rounded-3xl p-7 bg-[#061c14] border border-emerald-400/20 flex flex-col justify-between">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono uppercase tracking-wider text-lime-300 flex items-center gap-2">
+                    <Cpu className="w-4 h-4" /> Gemini AI Advisor
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-300/70">9 Approved Tools</span>
+                </div>
+                <h4 className="font-space text-xl font-bold text-white">
+                  Tool-Grounded Carbon Intelligence
+                </h4>
+                <p className="text-xs text-emerald-100/70 leading-relaxed">
+                  Conversational queries call backend SQL and EPA calculators directly—citing ASHRAE 90.1, ISO 50001, and WARM v15.
+                </p>
+              </div>
+              <Link to="/ai" className="mt-4 inline-flex items-center gap-1.5 text-xs font-mono text-lime-300 hover:underline">
+                <span>Open AI Workspace</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
-            <h3 className="text-xl font-bold text-white mb-2">Gemini Sustainability Assistant</h3>
-            <p className="text-slate-400 text-sm leading-relaxed mb-6">
-              Chat directly with our conversational AI router. Grounded in actual campus meter telemetry, 
-              delivering step-by-step emission breakdowns and prioritized conservation interventions.
-            </p>
-            <Link
-              to="/ai"
-              className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-emerald-400 hover:text-emerald-300"
-            >
-              <span>Ask AI Assistant</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
 
-          {/* Card 3: 3D What-If Simulator */}
-          <div className="glass-card p-8 relative group overflow-hidden">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-6 group-hover:scale-110 transition-transform">
-              <Sliders className="w-6 h-6" />
+            <div className="cinema-reveal flex-1 rounded-3xl p-7 bg-[#061c14] border border-emerald-400/20 flex flex-col justify-between">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono uppercase tracking-wider text-emerald-300 flex items-center gap-2">
+                    <Sliders className="w-4 h-4" /> Impact Lab Simulator
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-300/70">Zero Baseline Mutation</span>
+                </div>
+                <h4 className="font-space text-xl font-bold text-white">
+                  Hypothetical What-If Abatement Models
+                </h4>
+                <p className="text-xs text-emerald-100/70 leading-relaxed">
+                  Simulate HVAC reductions, EV fleet transitions, and organics diversion in 3D before committing institutional capital.
+                </p>
+              </div>
+              <Link to="/simulator" className="mt-4 inline-flex items-center gap-1.5 text-xs font-mono text-emerald-300 hover:underline">
+                <span>Launch Impact Lab</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
-            <h3 className="text-xl font-bold text-white mb-2">3D What-If Scenario Simulator</h3>
-            <p className="text-slate-400 text-sm leading-relaxed mb-6">
-              Modulate operational variables like HVAC throttling, solar roof adoption, and water recycling. 
-              Instantly review audited CO₂ savings rendered with live 3D visual feedback.
-            </p>
-            <Link
-              to="/simulator"
-              className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-emerald-400 hover:text-emerald-300"
-            >
-              <span>Launch Simulator</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
           </div>
         </div>
-      </section>
 
-      {/* ── CALL TO ACTION SECTION ───────────────────────────────────── */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20">
-        <div className="rounded-3xl bg-gradient-to-br from-slate-900/90 via-slate-950/90 to-emerald-950/40 border border-emerald-500/30 p-10 sm:p-14 text-center backdrop-blur-2xl shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 -translate-y-1/2 translate-x-1/2 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="max-w-2xl mx-auto relative z-10">
-            <h3 className="text-3xl sm:text-4xl font-extrabold text-white mb-4">
-              Step Into the 3D Environmental Twin
+        {/* Bottom Atmospheric Horizon Action Bar */}
+        <div className="cinema-reveal rounded-3xl p-8 sm:p-10 bg-gradient-to-r from-[#092a1d] via-[#061b13] to-[#0b2914] border border-lime-400/25 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs font-mono text-lime-300">
+              <ShieldCheck className="w-4 h-4" />
+              <span>Auditable to EPA eGRID, DEFRA & CEA Baselines</span>
+            </div>
+            <h3 className="font-space text-2xl sm:text-3xl font-bold text-white">
+              Ready to audit your next reporting period?
             </h3>
-            <p className="text-slate-300 text-sm mb-8 leading-relaxed">
-              Every kilowatt-hour accounted for. Real database persistence, verified emissions factors, 
-              and fluid 3D graphics designed for institutional sustainability benchmarking.
-            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
-              to="/dashboard"
-              className="inline-flex items-center gap-2 px-8 py-4 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-lg shadow-emerald-500/30 hover:scale-105 active:scale-95 transition-all"
+              to="/calculator"
+              className="px-6 py-3.5 rounded-full bg-white text-slate-950 font-bold text-xs font-mono uppercase tracking-wider hover:bg-lime-300 transition-colors flex items-center gap-2"
+            >
+              <Zap className="w-4 h-4" />
+              <span>Start Carbon Audit</span>
+            </Link>
+            <Link
+              to="/reports"
+              className="px-6 py-3.5 rounded-full border border-lime-400/35 text-lime-300 font-semibold text-xs font-mono uppercase tracking-wider hover:bg-lime-400/10 transition-colors flex items-center gap-2"
             >
               <BarChart3 className="w-4 h-4" />
-              <span>Open Campus Dashboard</span>
+              <span>View Dossier</span>
             </Link>
           </div>
         </div>

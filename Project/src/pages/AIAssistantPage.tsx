@@ -1,118 +1,130 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Canvas } from '@react-three/fiber';
-import AIOrb3D from '../components/3d/AIOrb3D';
-import CanvasContainer, { CanvasErrorBoundary } from '../components/3d/CanvasContainer';
-import { api } from '../utils/api';
-import { ChatMessage, CampusSummary, Building } from '../types';
+import React, { useEffect, useRef, useState, lazy } from 'react';
 import {
   Send,
+  Sparkles,
   Bot,
   User,
-  Sparkles,
-  Zap,
-  TrendingDown,
-  Building2,
-  ShieldCheck,
-  RotateCcw,
-  MessageSquare,
-  HelpCircle,
+  Database,
+  CheckCircle2,
+  Cpu,
   Lightbulb,
+  Loader2,
+  Wrench,
 } from 'lucide-react';
+import { api } from '../utils/api';
+import { AIRecommendation, AIStatus, CampusSummary, ChatMessage } from '../types';
+import CanvasContainer from '../components/3d/CanvasContainer';
+
+const AIOrb3D = lazy(() => import('../components/3d/AIOrb3D'));
+
+interface MessageMeta {
+  provider?: string;
+  tools?: string[];
+}
 
 export default function AIAssistantPage() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sessionId] = useState(() => `gc_session_${Date.now()}`);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    {
+      id: 'welcome',
+      role: 'assistant',
+      content:
+        'GreenCampus Intelligence Core online. Ask me to audit building energy loads, explain recent emission spikes, simulate decarbonization savings, or query live campus MySQL telemetry.',
+      timestamp: new Date().toISOString(),
+    },
+  ]);
+  const [messageMeta, setMessageMeta] = useState<Record<string, MessageMeta>>({
+    welcome: { provider: 'Gemini Grounded Core', tools: [] },
+  });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [campusData, setCampusData] = useState<{
-    latest: CampusSummary;
-    buildings: Building[];
-  } | null>(null);
+  const [campusData, setCampusData] = useState<CampusSummary | null>(null);
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
+  const [recommendations, setRecommendations] = useState<AIRecommendation[]>([]);
 
-  const sessionId = useRef(`session_${Date.now()}`);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const threadEndRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isLoading]);
-
-  // Load initial suggestions and campus reference context
-  useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      try {
-        const [sugList, campRes] = await Promise.all([
-          api.getSuggestions().catch(() => [
-            'What is the total carbon footprint of our campus this month?',
-            'Which building has the highest energy consumption?',
-            'How can we reduce emissions in the Science Building?',
-            'Compare the sustainability scores of all buildings',
-            'What would happen if we reduced electricity by 20%?',
-          ]),
-          api.getCampusSummary().catch(() => null),
-        ]);
-
-        if (isMounted) {
-          setSuggestions(sugList);
-          if (campRes) setCampusData(campRes);
-
-          // Initial greeting message
-          setMessages([
-            {
-              id: 'init-msg',
-              role: 'assistant',
-              content: `Hello! I am your **GreenCampus AI Assistant**.\n\nI am synchronized with our 3D digital twin and auditable campus database. I can calculate exact carbon emissions, benchmark facility performance, or evaluate What-If decarbonization scenarios.\n\nWhat would you like to explore today?`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            },
-          ]);
-        }
-      } catch (err) {
-        console.warn('AI assistant initialization notice', err);
+    Promise.all([
+      api.getSuggestions().catch(() => ({ suggestions: [] })),
+      api.getCampusSummary().catch(() => null),
+      api.getAiStatus().catch(() => null),
+      api.getRecommendations().catch(() => []),
+    ]).then(([suggRes, summaryRes, statusRes, recRes]) => {
+      const list = Array.isArray(suggRes) ? suggRes : suggRes?.suggestions || [];
+      setSuggestions(
+        list.length > 0
+          ? list
+          : [
+              'Which campus building has the highest electricity intensity right now?',
+              'Summarize active carbon alerts and top mitigation priorities.',
+              'Compare solar rooftop ROI against fleet electrification.',
+            ]
+      );
+      if (summaryRes && 'latest' in summaryRes && summaryRes.latest) {
+        setCampusData(summaryRes.latest);
+      } else if (summaryRes && 'total_emissions_kg_co2' in summaryRes) {
+        setCampusData(summaryRes as unknown as CampusSummary);
       }
-    }
-    loadData();
-    return () => {
-      isMounted = false;
-    };
+      if (statusRes) setAiStatus(statusRes);
+      if (Array.isArray(recRes)) setRecommendations(recRes.slice(0, 4));
+    });
   }, []);
 
-  const handleSend = async (messageText?: string) => {
-    const textToSend = (messageText || input).trim();
-    if (!textToSend || isLoading) return;
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading]);
 
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
+  const handleSend = async (promptText?: string) => {
+    const text = (promptText ?? input).trim();
+    if (!text || isLoading) return;
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
       role: 'user',
-      content: textToSend,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      content: text,
+      timestamp: new Date().toISOString(),
     };
 
-    setMessages((prev) => [...prev, userMessage]);
-    if (!messageText) setInput('');
+    setMessages((prev) => [...prev, userMsg]);
+    if (!promptText) setInput('');
     setIsLoading(true);
 
     try {
-      const response = await api.chat(textToSend, sessionId.current);
+      const res = await api.chat(text, sessionId);
+      const assistantId = `a_${Date.now()}`;
+      const replyContent =
+        res?.response || res?.reply || res?.message || 'Analysis completed with live campus data.';
+      const toolsExecuted: string[] = Array.isArray(res?.tool_calls_executed)
+        ? res.tool_calls_executed
+        : [];
 
-      const aiMessage: ChatMessage = {
-        id: `ai-${Date.now()}`,
-        role: 'assistant',
-        content: response.response || 'Telemetry analyzed. Carbon footprint updated.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        intent: response.intent,
-      };
-
-      setMessages((prev) => [...prev, aiMessage]);
-    } catch (err: any) {
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: assistantId,
           role: 'assistant',
-          content: `⚠️ Encountered an issue connecting to the AI router: ${err.message || 'Please check backend server'}.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          content: replyContent,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      setMessageMeta((prev) => ({
+        ...prev,
+        [assistantId]: {
+          provider: res?.provider || aiStatus?.model || 'Gemini AI',
+          tools: toolsExecuted,
+        },
+      }));
+    } catch (err: any) {
+      const errId = `err_${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: errId,
+          role: 'assistant',
+          content: `Connection note: ${err?.message || 'Unable to complete Gemini inference right now.'}`,
+          timestamp: new Date().toISOString(),
         },
       ]);
     } finally {
@@ -120,298 +132,247 @@ export default function AIAssistantPage() {
     }
   };
 
-  // Simple Markdown renderer for chat responses
-  const renderFormattedContent = (content: string) => {
-    const lines = content.split('\n');
-    return lines.map((line, idx) => {
-      if (line.startsWith('### ')) {
-        return (
-          <h4 key={idx} className="text-sm font-bold text-emerald-300 mt-2 mb-1">
-            {line.replace('### ', '')}
-          </h4>
-        );
-      }
-      if (line.startsWith('- ')) {
-        const itemText = line.replace('- ', '');
-        return (
-          <li key={idx} className="text-xs text-slate-300 ml-4 list-disc my-0.5">
-            <span
-              dangerouslySetInnerHTML={{
-                __html: itemText
-                  .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white">$1</strong>')
-                  .replace(/`(.*?)`/g, '<code class="bg-slate-800 px-1 py-0.5 rounded text-emerald-300 text-[11px]">$1</code>'),
-              }}
-            />
-          </li>
-        );
-      }
-      if (line.trim() === '') {
-        return <div key={idx} className="h-2" />;
-      }
-      return (
-        <p
-          key={idx}
-          className="text-xs text-slate-300 leading-relaxed my-1"
-          dangerouslySetInnerHTML={{
-            __html: line
-              .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white">$1</strong>')
-              .replace(/`(.*?)`/g, '<code class="bg-slate-800 px-1 py-0.5 rounded text-emerald-300 text-[11px]">$1</code>'),
-          }}
-        />
-      );
-    });
-  };
-
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 h-[calc(100vh-5.5rem)] flex flex-col overflow-hidden">
-      {/* ── TOP HEADER WITH 3D ORB ────────────────────────────────────── */}
-      <div className="glass-card p-4 sm:p-5 flex items-center justify-between gap-4 mb-4 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          {/* Animated 3D Mini Neural Avatar */}
-          <div className="w-12 h-12 rounded-full overflow-hidden border border-emerald-500/30 relative flex-shrink-0 bg-slate-950">
-            <CanvasContainer camera={{ position: [0, 0, 4.2], fov: 45 }}>
-              <AIOrb3D isProcessing={isLoading} scale={0.65} interactive={false} />
-            </CanvasContainer>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 text-slate-100">
+      {/* ── AI INTELLIGENCE HEADER ───────────────────────────────────── */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6 pb-5 border-b border-teal-500/15">
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-400/25 text-teal-300 text-xs font-mono mb-2">
+            <Cpu className="w-3.5 h-3.5" />
+            AI INTELLIGENCE WORKSPACE
           </div>
-
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-white">AI Sustainability Assistant</h1>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                Gemini 1.5 Grounded
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 font-mono">
-              Deterministic EPA carbon factors + institutional telemetry reasoning
-            </p>
-          </div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white font-space">
+            GreenCampus Decarbonization Advisor
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Tool-grounded conversational intelligence linked directly to MySQL campus telemetry and emission factors.
+          </p>
         </div>
 
-        <button
-          onClick={() => {
-            setMessages([
-              {
-                id: 'init-msg',
-                role: 'assistant',
-                content: `Chat session refreshed. How can I assist with campus decarbonization?`,
-                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              },
-            ]);
-            sessionId.current = `session_${Date.now()}`;
-          }}
-          className="p-2 rounded-lg bg-slate-900 border border-emerald-500/20 text-slate-400 hover:text-emerald-300 transition-colors"
-          title="Reset Conversation"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="px-3.5 py-2 rounded-xl bg-[#0a1628] border border-teal-500/20 flex items-center gap-2 text-xs font-mono">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                aiStatus?.connected ? 'bg-teal-400 animate-pulse' : 'bg-amber-400'
+              }`}
+            />
+            <span className="text-slate-300">{aiStatus?.model || 'gemini-flash-lite-latest'}</span>
+            {aiStatus?.latency_ms ? (
+              <span className="text-teal-400">· {aiStatus.latency_ms}ms</span>
+            ) : null}
+          </div>
+
+          <div className="px-3.5 py-2 rounded-xl bg-[#0a1628] border border-teal-500/20 flex items-center gap-2 text-xs font-mono text-teal-300">
+            <Database className="w-3.5 h-3.5" />
+            <span>{aiStatus?.approved_tools?.length || 0} Grounding Tools</span>
+          </div>
+        </div>
       </div>
 
-      {/* ── CHAT & REFERENCE SPLIT ───────────────────────────────────── */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
-        {/* LEFT / CENTER: CHAT INTERFACE (8 Cols) */}
-        <div className="lg:col-span-8 flex flex-col glass-card overflow-hidden">
-          {/* Messages Scroll Area */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-            {messages.map((msg) => (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                {msg.role === 'assistant' && (
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 flex-shrink-0 mt-0.5">
-                    <Bot className="w-4 h-4" />
-                  </div>
-                )}
-
+      {/* ── MAIN WORKSPACE: CONVERSATIONAL STUDIO + CONTEXT DRAWER ───── */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Conversational Thread (8 cols) */}
+        <div className="lg:col-span-8 bg-[#081326] border border-teal-500/20 rounded-3xl flex flex-col h-[700px] shadow-2xl overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+            {messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              const meta = messageMeta[msg.id];
+              return (
                 <div
-                  className={`max-w-[85%] rounded-2xl p-4 text-xs ${
-                    msg.role === 'user'
-                      ? 'bg-emerald-600 text-white rounded-tr-none'
-                      : 'bg-slate-900/90 border border-emerald-500/20 rounded-tl-none shadow-lg'
-                  }`}
+                  key={msg.id}
+                  className={`flex gap-3.5 ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
-                  {msg.role === 'assistant' ? (
-                    renderFormattedContent(msg.content)
-                  ) : (
-                    <p className="leading-relaxed">{msg.content}</p>
+                  {!isUser && (
+                    <div className="w-8 h-8 rounded-xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center shrink-0 mt-1">
+                      <Bot className="w-4 h-4 text-teal-300" />
+                    </div>
                   )}
-                  <span
-                    className={`block text-[9px] font-mono mt-2 text-right ${
-                      msg.role === 'user' ? 'text-emerald-200' : 'text-slate-500'
+
+                  <div
+                    className={`max-w-[84%] rounded-2xl px-4 py-3.5 ${
+                      isUser
+                        ? 'bg-teal-400 text-[#050e1c] font-medium shadow-md'
+                        : 'bg-[#0e1f3a] border border-teal-500/15 text-slate-100'
                     }`}
                   >
-                    {msg.timestamp}
-                  </span>
-                </div>
+                    <div className="text-sm leading-relaxed whitespace-pre-wrap">{msg.content}</div>
 
-                {msg.role === 'user' && (
-                  <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 flex-shrink-0 mt-0.5">
-                    <User className="w-4 h-4" />
+                    {!isUser && meta && (
+                      <div className="mt-3 pt-2.5 border-t border-teal-500/15 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span className="text-teal-300/90 flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" />
+                          {meta.provider || 'Gemini Core'}
+                        </span>
+                        {meta.tools && meta.tools.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {meta.tools.map((toolName, i) => (
+                              <span
+                                key={`${toolName}-${i}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-950/80 border border-teal-400/25 text-teal-300"
+                              >
+                                <Wrench className="w-2.5 h-2.5" />
+                                {toolName}()
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-              </motion.div>
-            ))}
+
+                  {isUser && (
+                    <div className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 mt-1">
+                      <User className="w-4 h-4 text-slate-200" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
 
             {isLoading && (
-              <div className="flex gap-3 justify-start items-center">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                  <Bot className="w-4 h-4 animate-spin-slow" />
+              <div className="flex gap-3.5 justify-start">
+                <div className="w-8 h-8 rounded-xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center shrink-0">
+                  <Loader2 className="w-4 h-4 text-teal-300 animate-spin" />
                 </div>
-                <div className="bg-slate-900/90 border border-emerald-500/20 rounded-2xl rounded-tl-none p-3.5 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  <span className="text-xs font-mono text-emerald-400">
-                    Querying campus telemetry & calculating carbon models...
-                  </span>
+                <div className="px-4 py-3 rounded-2xl bg-[#0e1f3a] border border-teal-500/20 text-xs font-mono text-teal-300">
+                  Querying campus MySQL telemetry & running Gemini synthesis...
                 </div>
               </div>
             )}
-            <div ref={messagesEndRef} />
+            <div ref={threadEndRef} />
           </div>
 
-          {/* Quick Suggested Prompts Pill Carousel */}
-          {suggestions.length > 0 && (
-            <div className="p-3 border-t border-emerald-500/10 bg-slate-950/60 overflow-x-auto flex gap-2">
-              <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1 flex-shrink-0">
-                <Lightbulb className="w-3 h-3 text-amber-400" />
-                Suggested:
-              </span>
-              {suggestions.map((sug, idx) => (
+          {/* Starter Prompt Bar + Sticky Input */}
+          <div className="border-t border-teal-500/15 bg-[#061020] p-4 space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {suggestions.slice(0, 3).map((prompt, idx) => (
                 <button
                   key={idx}
-                  onClick={() => handleSend(sug)}
-                  className="flex-shrink-0 text-[11px] font-mono px-3 py-1 rounded-full bg-slate-900 border border-emerald-500/20 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors"
+                  onClick={() => handleSend(prompt)}
+                  disabled={isLoading}
+                  className="text-left text-xs px-3 py-1.5 rounded-full bg-[#0d1d36] hover:bg-teal-500/15 border border-teal-500/20 text-teal-200 transition-colors truncate max-w-full"
                 >
-                  {sug}
+                  {prompt}
                 </button>
               ))}
             </div>
-          )}
 
-          {/* Input Bar */}
-          <div className="p-3 bg-slate-950/90 border-t border-emerald-500/20 flex items-center gap-2">
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-              placeholder="Ask about emissions, building energy, or carbon reduction scenarios..."
-              className="flex-1 bg-slate-900 border border-emerald-500/30 text-white placeholder-slate-500 text-xs rounded-xl px-4 py-3 focus:outline-none focus:border-emerald-400 transition-colors"
-            />
-            <button
-              onClick={() => handleSend()}
-              disabled={!input.trim() || isLoading}
-              className="p-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 active:scale-95 disabled:opacity-50 transition-all"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSend();
+              }}
+              className="flex items-center gap-2.5"
             >
-              <Send className="w-4 h-4" />
-            </button>
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask GreenCampus AI about buildings, emission anomalies, targets, or scenarios..."
+                className="flex-1 px-4 py-3 rounded-xl bg-[#0b182e] border border-teal-500/25 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-teal-400"
+              />
+              <button
+                type="submit"
+                disabled={isLoading || !input.trim()}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-400 hover:bg-teal-300 disabled:opacity-40 text-[#050e1c] font-bold text-sm transition-colors shrink-0"
+              >
+                <Send className="w-4 h-4" />
+                Send
+              </button>
+            </form>
           </div>
         </div>
 
-        {/* RIGHT: LIVE TELEMETRY REFERENCES & 3D NEURAL ORB (4 Cols) */}
-        <div className="hidden lg:flex lg:col-span-4 flex-col gap-4 overflow-y-auto">
-          {/* 3D Neural Intelligence Core */}
-          <div className="glass-card p-4 relative overflow-hidden flex flex-col items-center">
-            <div className="w-full flex items-center justify-between border-b border-emerald-500/10 pb-2 mb-2">
-              <span className="text-[11px] font-mono uppercase text-emerald-400 font-bold flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
-                Neural Intelligence Core
+        {/* Right Context Drawer (4 cols) */}
+        <div className="lg:col-span-4 space-y-5">
+          {/* 3D AI Core Orb */}
+          <div className="bg-[#081326] border border-teal-500/20 rounded-3xl p-4 shadow-xl">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-mono uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Neural Telemetry Core
               </span>
-              <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${isLoading ? 'bg-emerald-500/20 text-emerald-300 animate-pulse' : 'bg-slate-800 text-slate-400'}`}>
-                {isLoading ? 'Synthesizing...' : 'Live Model Bus'}
+              <span className="text-[11px] font-mono text-slate-400">
+                {isLoading ? 'Processing...' : 'Standby'}
               </span>
             </div>
-
-            <div className="w-full h-52 relative rounded-xl overflow-hidden bg-slate-950/60 border border-emerald-500/10">
-              <CanvasContainer
-                camera={{ position: [0, 0, 4.4], fov: 45 }}
-                fallbackText="Loading Neural Model..."
-              >
-                <AIOrb3D isProcessing={isLoading} intensity={1.1} />
+            <div className="h-[220px] w-full rounded-2xl overflow-hidden bg-[#040a15] border border-teal-500/15">
+              <CanvasContainer camera={{ position: [0, 0, 4.6], fov: 45 }}>
+                <AIOrb3D isProcessing={isLoading} interactive />
               </CanvasContainer>
             </div>
-
-            <div className="w-full mt-2 flex items-center justify-between text-[10px] font-mono text-slate-400 px-1">
-              <span>Synaptic Connections: 28 Nodes</span>
-              <span className="text-emerald-400">Gemini 1.5 Grounded</span>
-            </div>
           </div>
 
-          {/* Reference Card 1: Live Campus Snapshot */}
-          <div className="glass-card p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-emerald-500/10 pb-2">
-              <span className="text-xs font-mono uppercase text-emerald-400 font-bold flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Live Campus Grounding
-              </span>
-              <span className="text-[10px] font-mono text-slate-500">
-                {campusData?.latest?.month ?? '2024-12'}
-              </span>
-            </div>
-
-            <div className="space-y-2 text-xs font-mono">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Gross Monthly Footprint:</span>
-                <span className="text-white font-bold">
-                  {campusData?.latest?.total_emissions_kg_co2?.toLocaleString() ?? '32,640'} kg
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Total Electricity:</span>
-                <span className="text-emerald-400">
-                  {campusData?.latest?.total_electricity_kwh?.toLocaleString() ?? '68,420'} kWh
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Clean Renewable Share:</span>
-                <span className="text-emerald-400">
-                  {campusData?.latest?.renewable_percentage ?? 28.4}%
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Campus Eco-Score:</span>
-                <span className="text-emerald-400 font-bold">
-                  {campusData?.latest?.campus_sustainability_score ?? 74.2}/100
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Reference Card 2: Top Load Drivers */}
-          <div className="glass-card p-4 space-y-3">
-            <span className="text-xs font-mono uppercase text-slate-400 font-bold flex items-center gap-1.5">
-              <Building2 className="w-3.5 h-3.5 text-emerald-400" />
-              Highest Load Facilities
-            </span>
-
-            <div className="space-y-2">
-              {(campusData?.buildings || []).slice(0, 4).map((b) => (
-                <div
-                  key={b.id}
-                  className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800 flex items-center justify-between text-xs font-mono"
-                >
-                  <div>
-                    <span className="text-slate-200 block font-semibold">{b.name}</span>
-                    <span className="text-[10px] text-slate-500 capitalize">{b.type}</span>
-                  </div>
-                  <span className="text-emerald-400 font-bold">
-                    {b.latest_electricity?.toLocaleString()} kWh
+          {/* Grounded Campus Context Card */}
+          <div className="bg-[#081326] border border-teal-500/20 rounded-3xl p-5 space-y-3">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-teal-300">
+              Live Grounding Context
+            </h2>
+            {campusData ? (
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-[#0e1f3a] border border-teal-500/10">
+                  <span className="text-slate-400 block">Campus Output</span>
+                  <span className="text-base font-bold font-mono text-white mt-0.5 block">
+                    {Math.round(campusData.total_emissions_kg_co2).toLocaleString()} kg
                   </span>
                 </div>
-              ))}
-            </div>
+                <div className="p-3 rounded-xl bg-[#0e1f3a] border border-teal-500/10">
+                  <span className="text-slate-400 block">Grid Load</span>
+                  <span className="text-base font-bold font-mono text-teal-300 mt-0.5 block">
+                    {Math.round(campusData.total_electricity_kwh).toLocaleString()} kWh
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0e1f3a] border border-teal-500/10">
+                  <span className="text-slate-400 block">Renewables</span>
+                  <span className="text-base font-bold font-mono text-white mt-0.5 block">
+                    {campusData.renewable_percentage}%
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0e1f3a] border border-teal-500/10">
+                  <span className="text-slate-400 block">Green Score</span>
+                  <span className="text-base font-bold font-mono text-teal-300 mt-0.5 block">
+                    {campusData.campus_sustainability_score}/100
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">Syncing live MySQL campus summary...</p>
+            )}
           </div>
 
-          {/* Reference Card 3: EPA Calculation Rules */}
-          <div className="glass-card p-4 text-[11px] font-mono text-slate-400 space-y-1.5">
-            <span className="text-xs text-slate-300 font-bold block mb-1">
-              Deterministic Emission Factors
-            </span>
-            <p>• Electricity: 0.417 kg CO₂/kWh (eGRID)</p>
-            <p>• Natural Gas: 5.3 kg CO₂/therm</p>
-            <p>• Municipal Waste: 587 kg CO₂/ton</p>
-            <p>• Recycling: -183 kg CO₂/ton (offset)</p>
+          {/* Top Priority Recommendations */}
+          <div className="bg-[#081326] border border-teal-500/20 rounded-3xl p-5 space-y-3">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
+              <Lightbulb className="w-3.5 h-3.5" />
+              Active AI Directives
+            </h2>
+            <div className="space-y-2.5">
+              {recommendations.length > 0 ? (
+                recommendations.map((rec) => (
+                  <button
+                    key={rec.id}
+                    onClick={() =>
+                      handleSend(`Explain implementation plan and ROI for: ${rec.title}`)
+                    }
+                    className="w-full text-left p-3 rounded-xl bg-[#0e1f3a] hover:bg-[#13294b] border border-teal-500/15 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white line-clamp-1">
+                        {rec.title}
+                      </span>
+                      <span className="text-[10px] font-mono text-teal-300 shrink-0">
+                        {rec.estimated_savings_percent ? `-${rec.estimated_savings_percent}%` : rec.priority}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+                      {rec.description}
+                    </p>
+                  </button>
+                ))
+              ) : (
+                <p className="text-xs text-slate-400">No recommendations logged yet.</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

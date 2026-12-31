@@ -1,33 +1,19 @@
-import React, { useState, useEffect, Suspense } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { motion, AnimatePresence } from 'framer-motion';
-import CampusModel3D from '../components/3d/CampusModel3D';
-import SceneSetup from '../components/3d/SceneSetup';
-import FloatingParticles from '../components/3d/FloatingParticles';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { CanvasErrorBoundary, CanvasLoadingFallback } from '../components/3d/CanvasContainer';
 import { api } from '../utils/api';
-import {
-  Building,
-  ImpactCalculation,
-  Scenario,
-} from '../types';
+import { Building, ImpactCalculation, Scenario } from '../types';
 import {
   Sliders,
-  Play,
   RotateCcw,
   Save,
   Zap,
   Truck,
   Trash2,
-  TrendingDown,
   ArrowRight,
-  ShieldCheck,
-  Building2,
-  Sparkles,
-  Layers,
   CheckCircle2,
-  AlertTriangle,
-  Info,
+  FlaskConical,
 } from 'lucide-react';
 import {
   BarChart,
@@ -40,164 +26,121 @@ import {
   Legend,
 } from 'recharts';
 
+const CampusViewport3D = lazy(() => import('../components/3d/CampusViewport3D'));
+
 export default function ImpactLabPage() {
   const [buildings, setBuildings] = useState<Building[]>([]);
-  const [baselineCalculation, setBaselineCalculation] = useState<ImpactCalculation | null>(null);
-
-  // Baseline Current Numerical Values
   const [currentElecKwh, setCurrentElecKwh] = useState<number>(12500);
   const [currentTransKm, setCurrentTransKm] = useState<number>(4200);
   const [currentFoodKg, setCurrentFoodKg] = useState<number>(450);
   const [currentPlasticKg, setCurrentPlasticKg] = useState<number>(280);
   const [currentPaperKg, setCurrentPaperKg] = useState<number>(320);
 
-  // Simulated Slider Values (Target Numbers & Percentage Reductions)
-  const [simElecKwh, setSimElecKwh] = useState<number>(9375); // -25%
-  const [simTransKm, setSimTransKm] = useState<number>(2940); // -30%
-  const [simFoodKg, setSimFoodKg] = useState<number>(225); // -50%
-  const [simPlasticKg, setSimPlasticKg] = useState<number>(140); // -50%
-  const [simPaperKg, setSimPaperKg] = useState<number>(160); // -50%
+  const [simElecKwh, setSimElecKwh] = useState<number>(9375);
+  const [simTransKm, setSimTransKm] = useState<number>(2940);
+  const [simFoodKg, setSimFoodKg] = useState<number>(225);
+  const [simPlasticKg, setSimPlasticKg] = useState<number>(140);
+  const [simPaperKg, setSimPaperKg] = useState<number>(160);
 
-  // Capital Cost Estimation
   const [estimatedCostUsd, setEstimatedCostUsd] = useState<number>(28000);
-  const [scenarioName, setScenarioName] = useState('My Proposed Decarbonization Plan');
+  const [scenarioName, setScenarioName] = useState('Midnight Lab Clean Grid Simulation');
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
-
-  // Simulation Computed Results
   const [simulationResult, setSimulationResult] = useState<any>(null);
-  const [isSimulating, setIsSimulating] = useState(false);
+  const [savedScenarios, setSavedScenarios] = useState<Scenario[]>([]);
+  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [selectedBuildingId, setSelectedBuildingId] = useState<number>(1);
+  const [preview3DMode, setPreview3DMode] = useState<'simulated' | 'baseline'>('simulated');
 
-  // Load Baseline Data on Mount
   useEffect(() => {
     let isMounted = true;
-    async function loadBaseline() {
-      try {
-        const [bldList, calcList] = await Promise.all([
-          api.getBuildings().catch(() => []),
-          api.getCalculations().catch(() => []),
-        ]);
+    Promise.all([
+      api.getBuildings().catch(() => []),
+      api.getCalculations().catch(() => []),
+      api.getScenarios().catch(() => []),
+    ]).then(([bldList, calcList, scenList]: [Building[], ImpactCalculation[], Scenario[]]) => {
+      if (!isMounted) return;
+      setBuildings(bldList);
+      setSavedScenarios(scenList);
+      if (calcList.length > 0) {
+        const base = calcList[0];
+        const bElec = base.breakdown?.electricity?.consumption_kwh || 12500;
+        const bTrans = base.breakdown?.transportation?.distance_km || 4200;
+        const bWaste = base.activity_data?.waste;
+        setCurrentElecKwh(bElec);
+        setCurrentTransKm(bTrans);
+        setCurrentFoodKg(bWaste?.food_waste_kg || 450);
+        setCurrentPlasticKg(bWaste?.plastic_waste_kg || 280);
+        setCurrentPaperKg(bWaste?.paper_waste_kg || 320);
 
-        if (isMounted) {
-          setBuildings(bldList);
-          if (calcList.length > 0) {
-            const base = calcList[0];
-            setBaselineCalculation(base);
-
-            const bElec = base.breakdown?.electricity?.consumption_kwh || 12500;
-            const bTrans = base.breakdown?.transportation?.distance_km || 4200;
-            const bWaste = base.activity_data?.waste;
-
-            setCurrentElecKwh(bElec);
-            setCurrentTransKm(bTrans);
-            setCurrentFoodKg(bWaste?.food_waste_kg || 450);
-            setCurrentPlasticKg(bWaste?.plastic_waste_kg || 280);
-            setCurrentPaperKg(bWaste?.paper_waste_kg || 320);
-
-            // Set simulated initial values (-20% default)
-            setSimElecKwh(Math.round(bElec * 0.8));
-            setSimTransKm(Math.round(bTrans * 0.8));
-            setSimFoodKg(Math.round((bWaste?.food_waste_kg || 450) * 0.7));
-            setSimPlasticKg(Math.round((bWaste?.plastic_waste_kg || 280) * 0.7));
-            setSimPaperKg(Math.round((bWaste?.paper_waste_kg || 320) * 0.7));
-          }
-        }
-      } catch (err) {
-        console.warn('Simulator baseline note:', err);
+        setSimElecKwh(Math.round(bElec * 0.8));
+        setSimTransKm(Math.round(bTrans * 0.8));
+        setSimFoodKg(Math.round((bWaste?.food_waste_kg || 450) * 0.7));
+        setSimPlasticKg(Math.round((bWaste?.plastic_waste_kg || 280) * 0.7));
+        setSimPaperKg(Math.round((bWaste?.paper_waste_kg || 320) * 0.7));
       }
-    }
-    loadBaseline();
+    });
     return () => {
       isMounted = false;
     };
   }, []);
 
-  // Compute Immediate Deterministic Scenario Results whenever sliders change
   useEffect(() => {
-    // Factors
-    const elecFactor = 0.417; // kg CO2e / kWh
-    const transFactor = 0.890; // shuttle transit factor
-    const foodFactor = 1.15; // landfill food factor
+    const elecFactor = 0.417;
+    const transFactor = 0.89;
+    const foodFactor = 1.15;
     const plasticFactor = 0.04;
     const paperFactor = 1.28;
     const generalFactor = 0.587;
     const baseGeneralKg = 1100;
 
-    // Baseline Emissions
-    const baseElecEmissions = currentElecKwh * elecFactor;
-    const baseTransEmissions = currentTransKm * transFactor;
-    const baseWasteEmissions =
+    const baseElec = currentElecKwh * elecFactor;
+    const baseTrans = currentTransKm * transFactor;
+    const baseWaste =
       currentFoodKg * foodFactor +
       currentPlasticKg * plasticFactor +
       currentPaperKg * paperFactor +
       baseGeneralKg * generalFactor;
-    const baseTotalEmissions = baseElecEmissions + baseTransEmissions + baseWasteEmissions;
+    const baseTotal = baseElec + baseTrans + baseWaste;
 
-    // Simulated Emissions
-    const simElecEmissions = simElecKwh * elecFactor;
-    const simTransEmissions = simTransKm * transFactor;
-    const simWasteEmissions =
+    const simElec = simElecKwh * elecFactor;
+    const simTrans = simTransKm * transFactor;
+    const simWaste =
       simFoodKg * foodFactor +
       simPlasticKg * plasticFactor +
       simPaperKg * paperFactor +
       baseGeneralKg * generalFactor;
-    const simTotalEmissions = simElecEmissions + simTransEmissions + simWasteEmissions;
+    const simTotal = simElec + simTrans + simWaste;
 
-    const carbonSaved = Math.max(0, baseTotalEmissions - simTotalEmissions);
-    const reductionPercent =
-      baseTotalEmissions > 0 ? (carbonSaved / baseTotalEmissions) * 100 : 0;
+    const carbonSaved = Math.max(0, baseTotal - simTotal);
+    const reductionPercent = baseTotal > 0 ? (carbonSaved / baseTotal) * 100 : 0;
 
     setSimulationResult({
-      baseline_emissions_kg: Math.round(baseTotalEmissions * 10) / 10,
-      simulated_emissions_kg: Math.round(simTotalEmissions * 10) / 10,
+      baseline_emissions_kg: Math.round(baseTotal * 10) / 10,
+      simulated_emissions_kg: Math.round(simTotal * 10) / 10,
       carbon_saved_kg: Math.round(carbonSaved * 10) / 10,
       carbon_saved_tonnes: Math.round((carbonSaved / 1000) * 100) / 100,
       reduction_percentage: Math.round(reductionPercent * 10) / 10,
       categories: [
-        {
-          name: 'Electricity',
-          baseline: Math.round(baseElecEmissions),
-          simulated: Math.round(simElecEmissions),
-          saved: Math.round(baseElecEmissions - simElecEmissions),
-        },
-        {
-          name: 'Transportation',
-          baseline: Math.round(baseTransEmissions),
-          simulated: Math.round(simTransEmissions),
-          saved: Math.round(baseTransEmissions - simTransEmissions),
-        },
-        {
-          name: 'Solid Waste',
-          baseline: Math.round(baseWasteEmissions),
-          simulated: Math.round(simWasteEmissions),
-          saved: Math.round(baseWasteEmissions - simWasteEmissions),
-        },
+        { name: 'Electricity', baseline: Math.round(baseElec), simulated: Math.round(simElec) },
+        { name: 'Transport', baseline: Math.round(baseTrans), simulated: Math.round(simTrans) },
+        { name: 'Solid Waste', baseline: Math.round(baseWaste), simulated: Math.round(simWaste) },
       ],
     });
-  }, [
-    currentElecKwh,
-    currentTransKm,
-    currentFoodKg,
-    currentPlasticKg,
-    currentPaperKg,
-    simElecKwh,
-    simTransKm,
-    simFoodKg,
-    simPlasticKg,
-    simPaperKg,
-  ]);
+  }, [currentElecKwh, currentTransKm, currentFoodKg, currentPlasticKg, currentPaperKg, simElecKwh, simTransKm, simFoodKg, simPlasticKg, simPaperKg]);
 
-  // Save Scenario to Comparison Pool
+  const calcPercent = (current: number, simulated: number) =>
+    current <= 0 ? 0 : Math.round(((current - simulated) / current) * 100);
+
   const handleSaveScenario = async () => {
     if (!simulationResult) return;
     try {
-      const elecRedPct = Math.round(((currentElecKwh - simElecKwh) / currentElecKwh) * 100);
-      const transRedPct = Math.round(((currentTransKm - simTransKm) / currentTransKm) * 100);
-      const foodRedPct = Math.round(((currentFoodKg - simFoodKg) / currentFoodKg) * 100);
+      const elecRedPct = calcPercent(currentElecKwh, simElecKwh);
+      const transRedPct = calcPercent(currentTransKm, simTransKm);
+      const foodRedPct = calcPercent(currentFoodKg, simFoodKg);
 
-      const scenarioToSave: Partial<Scenario> = {
-        name: scenarioName || `Scenario ${Date.now()}`,
-        description: `Simulated intervention: ${elecRedPct}% electricity reduction, ${transRedPct}% transit reduction`,
+      const saved = await api.saveScenario({
+        name: scenarioName || `Experiment ${Date.now()}`,
+        description: `Simulated: -${elecRedPct}% power, -${transRedPct}% transit`,
         adjustments: {
           electricity_percent: elecRedPct,
           transport_percent: transRedPct,
@@ -211,18 +154,39 @@ export default function ImpactLabPage() {
           carbon_saved_kg: simulationResult.carbon_saved_kg,
           reduction_percentage: simulationResult.reduction_percentage,
         },
-      };
-
-      await api.saveScenario(scenarioToSave);
-      setSaveSuccessMessage(`Scenario "${scenarioName}" saved to Comparison Pool!`);
+      });
+      setSavedScenarios((prev) => (prev.some((s) => s.id === saved.id) ? prev.map((s) => (s.id === saved.id ? saved : s)) : [...prev, saved]));
+      setActiveScenarioId(saved.id);
+      setSaveSuccessMessage(`Saved hypothetical scenario "${scenarioName}" without altering historical MySQL audits.`);
       setTimeout(() => setSaveSuccessMessage(null), 4000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to save scenario:', err);
     }
   };
 
-  // Reset sliders back to baseline
-  const handleResetToBaseline = () => {
+  const handleRenameActiveScenario = async () => {
+    if (!activeScenarioId || !scenarioName.trim()) return;
+    try {
+      const updated = await api.updateScenario(activeScenarioId, { name: scenarioName.trim() });
+      setSavedScenarios((prev) => prev.map((s) => (s.id === activeScenarioId ? { ...s, name: updated.name || scenarioName.trim() } : s)));
+      setSaveSuccessMessage(`Renamed scenario to "${scenarioName.trim()}".`);
+      setTimeout(() => setSaveSuccessMessage(null), 3000);
+    } catch (err) {
+      console.warn('Rename notice:', err);
+    }
+  };
+
+  const handleDeleteScenario = async (id: string) => {
+    try {
+      await api.deleteScenario(id);
+      setSavedScenarios((prev) => prev.filter((s) => s.id !== id));
+      if (activeScenarioId === id) setActiveScenarioId(null);
+    } catch (err) {
+      console.warn('Delete scenario notice:', err);
+    }
+  };
+
+  const handleReset = () => {
     setSimElecKwh(currentElecKwh);
     setSimTransKm(currentTransKm);
     setSimFoodKg(currentFoodKg);
@@ -230,440 +194,368 @@ export default function ImpactLabPage() {
     setSimPaperKg(currentPaperKg);
   };
 
-  // Percentage Helpers
-  const calcPercent = (current: number, simulated: number) => {
-    if (current <= 0) return 0;
-    return Math.round(((current - simulated) / current) * 100);
-  };
-
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* ── HEADER BANNER ────────────────────────────────────────────── */}
-      <div className="glass-card p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
-        <div className="space-y-2 z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono">
-            <Sliders className="w-3.5 h-3.5" />
-            WHAT-IF SIMULATION ENGINE • ZERO HISTORICAL RECORD OVERWRITE
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            Impact Lab – What Happens If?
-          </h1>
-          <p className="text-slate-400 text-sm max-w-2xl leading-relaxed">
-            Experiment with proactive decarbonization strategies before committing capital budgets. 
-            Adjust operational sliders to instantly observe deterministic carbon savings and dynamic 3D facility luminescence.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 z-10">
-          <button
-            onClick={handleResetToBaseline}
-            className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 text-slate-300 text-xs font-mono flex items-center gap-1.5 hover:bg-slate-800 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Baseline</span>
-          </button>
-          <button
-            onClick={() => setScenarioName(`${scenarioName} (Variant ${new Date().toLocaleTimeString().slice(0, 5)})`)}
-            className="px-3.5 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs font-mono flex items-center gap-1.5 hover:bg-amber-500/20 transition-colors"
-          >
-            <span>Duplicate Draft</span>
-          </button>
-          <a
-            href="/scenarios"
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-bold text-xs font-mono flex items-center gap-1.5 hover:brightness-110 shadow-lg shadow-emerald-500/20 transition-all"
-          >
-            <span>Compare Portfolios</span>
-            <ArrowRight className="w-4 h-4" />
-          </a>
-        </div>
-      </div>
-
-      {/* Save Success Alert Notification */}
-      {saveSuccessMessage && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono flex items-center justify-between"
-        >
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>{saveSuccessMessage}</span>
-          </div>
-          <a href="/scenarios" className="underline font-bold text-white hover:text-emerald-300">
-            View in Scenario Comparison →
-          </a>
-        </motion.div>
-      )}
-
-      {/* ── SPLIT WORKBENCH: CONTROLS & 3D INTERACTIVE VISUALIZER ─────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: INTERACTIVE LEVERS & SLIDERS (6 Cols) */}
-        <div className="lg:col-span-6 space-y-6">
-          <div className="glass-card p-6 space-y-6">
-            <div className="flex items-center justify-between border-b border-emerald-500/10 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-emerald-400" />
-                  Intervention Levers & Operational Target Sliders
-                </h3>
-                <p className="text-[11px] font-mono text-slate-400">
-                  Slide or enter proposed activity levels relative to actual baseline.
-                </p>
-              </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400">
-                Live Re-calculation
-              </span>
+    <div className="min-h-screen bg-[#080518] text-indigo-50">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        {/* ── INDIGO / CYAN EXPERIMENT BAY HEADER ───────────────────── */}
+        <div className="rounded-2xl p-6 bg-gradient-to-r from-[#130d35] via-[#0e0927] to-[#08172b] border border-cyan-400/25 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-[11px] font-mono text-cyan-300 uppercase tracking-widest">
+              <FlaskConical className="w-4 h-4 text-fuchsia-400" />
+              <span>Hypothetical Experimentation Chamber • Baseline Protected</span>
             </div>
+            <h1 className="font-space text-3xl sm:text-4xl font-bold text-white tracking-tight">
+              Impact Lab — 3D Scenario Simulator
+            </h1>
+            <p className="text-xs sm:text-sm text-indigo-200/75 max-w-2xl">
+              Test operational interventions live across electricity, transit, and solid waste. Baseline MySQL records remain untouched.
+            </p>
+          </div>
 
-            {/* 1. Electricity Lever */}
-            <div className="p-4 rounded-xl bg-slate-900/60 border border-emerald-500/20 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                  <Zap className="w-4 h-4" />
-                  Facility Electricity (kWh)
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              onClick={handleReset}
+              className="px-4 py-2 rounded-xl bg-indigo-950/80 border border-indigo-400/30 text-indigo-200 text-xs font-mono hover:border-cyan-400 flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset to Baseline
+            </button>
+            <Link
+              to="/scenarios"
+              className="px-5 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs font-mono hover:bg-cyan-300 shadow-lg shadow-cyan-500/20 flex items-center gap-1.5"
+            >
+              <span>Compare Strategies</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+        </div>
+
+        {saveSuccessMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="p-3.5 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-xs font-mono flex items-center justify-between"
+          >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-cyan-400" /> {saveSuccessMessage}
+            </span>
+            <Link to="/scenarios" className="underline font-bold text-white">
+              Open Strategy Comparison →
+            </Link>
+          </motion.div>
+        )}
+
+        {/* ── EXPERIMENT DECK (5 COLS CONTROLS / 7 COLS 3D+OUTPUT) ─── */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Control Sliders Deck */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="rounded-2xl p-5 bg-[#110b2e] border border-indigo-500/30 space-y-5">
+              <div className="flex items-center justify-between border-b border-indigo-500/20 pb-3">
+                <span className="text-sm font-bold text-white flex items-center gap-2 font-space">
+                  <Sliders className="w-4 h-4 text-cyan-400" /> Variable Modulators
                 </span>
-                <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-                  -{calcPercent(currentElecKwh, simElecKwh)}% Load
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-400/15 text-cyan-300 border border-cyan-400/30">
+                  Deterministic Engine
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
-                  <span className="text-[10px] text-slate-500 uppercase block">Actual Baseline</span>
-                  <span className="text-white font-bold">{currentElecKwh.toLocaleString()} kWh</span>
+              {/* Electricity Slider */}
+              <div className="p-4 rounded-xl bg-[#0a061e] border border-cyan-500/25 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-cyan-300 font-bold flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5" /> Electricity (kWh)
+                  </span>
+                  <span className="text-fuchsia-300 font-bold">-{calcPercent(currentElecKwh, simElecKwh)}%</span>
                 </div>
-                <div className="p-2 rounded bg-slate-950/70 border border-emerald-500/30">
-                  <span className="text-[10px] text-emerald-400 uppercase block">Simulated Target</span>
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">Base: {currentElecKwh.toLocaleString()}</span>
                   <input
                     type="number"
                     min="0"
-                    max={currentElecKwh * 1.5}
                     value={simElecKwh}
-                    onChange={(e) => setSimElecKwh(Number(e.target.value))}
-                    className="w-full bg-transparent text-emerald-300 font-bold focus:outline-none"
+                    onChange={(e) => setSimElecKwh(Math.max(0, Number(e.target.value)))}
+                    className="w-28 text-right bg-indigo-950 border border-cyan-500/40 rounded px-2 py-0.5 text-cyan-300 font-bold"
                   />
                 </div>
+                <input
+                  type="range"
+                  min="0"
+                  max={Math.max(100, currentElecKwh)}
+                  step="100"
+                  value={simElecKwh}
+                  onChange={(e) => setSimElecKwh(Number(e.target.value))}
+                  className="w-full h-1.5 bg-indigo-950 rounded-lg appearance-none cursor-pointer accent-cyan-400"
+                />
               </div>
 
-              <input
-                type="range"
-                min="0"
-                max={currentElecKwh}
-                step="250"
-                value={simElecKwh}
-                onChange={(e) => setSimElecKwh(Number(e.target.value))}
-                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-emerald-500"
-              />
-            </div>
-
-            {/* 2. Transportation Lever */}
-            <div className="p-4 rounded-xl bg-slate-900/60 border border-sky-500/20 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-sky-400 flex items-center gap-1.5">
-                  <Truck className="w-4 h-4" />
-                  Transit Activity (vehicle-km)
-                </span>
-                <span className="text-xs font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">
-                  -{calcPercent(currentTransKm, simTransKm)}% Travel
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
-                  <span className="text-[10px] text-slate-500 uppercase block">Actual Baseline</span>
-                  <span className="text-white font-bold">{currentTransKm.toLocaleString()} km</span>
+              {/* Transport Slider */}
+              <div className="p-4 rounded-xl bg-[#0a061e] border border-violet-500/25 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-violet-300 font-bold flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5" /> Fleet Distance (km)
+                  </span>
+                  <span className="text-cyan-300 font-bold">-{calcPercent(currentTransKm, simTransKm)}%</span>
                 </div>
-                <div className="p-2 rounded bg-slate-950/70 border border-sky-500/30">
-                  <span className="text-[10px] text-sky-400 uppercase block">Simulated Target</span>
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">Base: {currentTransKm.toLocaleString()}</span>
                   <input
                     type="number"
                     min="0"
-                    max={currentTransKm * 1.5}
                     value={simTransKm}
-                    onChange={(e) => setSimTransKm(Number(e.target.value))}
-                    className="w-full bg-transparent text-sky-300 font-bold focus:outline-none"
+                    onChange={(e) => setSimTransKm(Math.max(0, Number(e.target.value)))}
+                    className="w-28 text-right bg-indigo-950 border border-violet-500/40 rounded px-2 py-0.5 text-violet-200 font-bold"
                   />
                 </div>
+                <input
+                  type="range"
+                  min="0"
+                  max={Math.max(100, currentTransKm)}
+                  step="100"
+                  value={simTransKm}
+                  onChange={(e) => setSimTransKm(Number(e.target.value))}
+                  className="w-full h-1.5 bg-indigo-950 rounded-lg appearance-none cursor-pointer accent-violet-400"
+                />
               </div>
 
-              <input
-                type="range"
-                min="0"
-                max={currentTransKm}
-                step="100"
-                value={simTransKm}
-                onChange={(e) => setSimTransKm(Number(e.target.value))}
-                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-sky-400"
-              />
-            </div>
-
-            {/* 3. Solid Waste Fractions */}
-            <div className="p-4 rounded-xl bg-slate-900/60 border border-amber-500/20 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
-                  <Trash2 className="w-4 h-4" />
-                  Landfill Waste Reduction Levers
+              {/* Waste Sliders */}
+              <div className="p-4 rounded-xl bg-[#0a061e] border border-fuchsia-500/25 space-y-3 text-xs font-mono">
+                <span className="text-fuchsia-300 font-bold flex items-center gap-1.5">
+                  <Trash2 className="w-3.5 h-3.5" /> Waste Stream Reduction (kg)
                 </span>
-                <span className="text-[10px] font-mono text-amber-400">Composting & Recycling</span>
+                {[
+                  { label: 'Food Waste', cur: currentFoodKg, sim: simFoodKg, set: setSimFoodKg },
+                  { label: 'Plastic Polymers', cur: currentPlasticKg, sim: simPlasticKg, set: setSimPlasticKg },
+                  { label: 'Paper Stream', cur: currentPaperKg, sim: simPaperKg, set: setSimPaperKg },
+                ].map((item) => (
+                  <div key={item.label} className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-indigo-200/80">{item.label}</span>
+                      <span className="text-cyan-300">
+                        {item.sim} kg (-{calcPercent(item.cur, item.sim)}%)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max={Math.max(10, item.cur)}
+                      step="10"
+                      value={item.sim}
+                      onChange={(e) => item.set(Number(e.target.value))}
+                      className="w-full h-1.5 bg-indigo-950 rounded-lg appearance-none cursor-pointer accent-fuchsia-400"
+                    />
+                  </div>
+                ))}
               </div>
 
-              {/* Food waste slider */}
-              <div className="space-y-1.5 text-xs font-mono">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Food Waste Diversion:</span>
-                  <span className="text-amber-300">
-                    {simFoodKg} kg (Base: {currentFoodKg} kg • -{calcPercent(currentFoodKg, simFoodKg)}%)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={currentFoodKg}
-                  step="10"
-                  value={simFoodKg}
-                  onChange={(e) => setSimFoodKg(Number(e.target.value))}
-                  className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
-                />
-              </div>
-
-              {/* Plastic waste slider */}
-              <div className="space-y-1.5 text-xs font-mono">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Plastic Polymer Reduction:</span>
-                  <span className="text-amber-300">
-                    {simPlasticKg} kg (Base: {currentPlasticKg} kg • -{calcPercent(currentPlasticKg, simPlasticKg)}%)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={currentPlasticKg}
-                  step="10"
-                  value={simPlasticKg}
-                  onChange={(e) => setSimPlasticKg(Number(e.target.value))}
-                  className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
-                />
-              </div>
-
-              {/* Paper waste slider */}
-              <div className="space-y-1.5 text-xs font-mono">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Paperless Workflow Target:</span>
-                  <span className="text-amber-300">
-                    {simPaperKg} kg (Base: {currentPaperKg} kg • -{calcPercent(currentPaperKg, simPaperKg)}%)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={currentPaperKg}
-                  step="10"
-                  value={simPaperKg}
-                  onChange={(e) => setSimPaperKg(Number(e.target.value))}
-                  className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
-                />
-              </div>
-            </div>
-
-            {/* Scenario Name & Save Bar */}
-            <div className="p-4 rounded-xl bg-slate-900 border border-emerald-500/20 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] font-mono text-slate-400 block mb-1">
-                    Scenario Title
-                  </label>
+              {/* Save Hypothesis */}
+              <div className="p-4 rounded-xl bg-[#0a061e] border border-indigo-500/30 space-y-3">
+                <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
                   <input
                     type="text"
                     value={scenarioName}
                     onChange={(e) => setScenarioName(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400 font-semibold"
+                    placeholder="Scenario name"
+                    className="bg-indigo-950 border border-indigo-500/40 rounded-lg px-2.5 py-2 text-white"
                   />
-                </div>
-                <div>
-                  <label className="text-[11px] font-mono text-slate-400 block mb-1">
-                    Estimated Implementation Capital ($USD)
-                  </label>
                   <input
                     type="number"
                     min="0"
                     step="1000"
                     value={estimatedCostUsd}
-                    onChange={(e) => setEstimatedCostUsd(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400 font-mono"
+                    onChange={(e) => setEstimatedCostUsd(Math.max(0, Number(e.target.value)))}
+                    placeholder="Capex USD"
+                    className="bg-indigo-950 border border-indigo-500/40 rounded-lg px-2.5 py-2 text-cyan-300"
                   />
+                </div>
+                <button
+                  onClick={handleSaveScenario}
+                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-indigo-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider hover:brightness-110 flex items-center justify-center gap-2"
+                >
+                  <Save className="w-4 h-4" /> Save Experiment to MySQL
+                </button>
+
+                {savedScenarios.length > 0 && (
+                  <div className="pt-2 border-t border-indigo-500/20 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-indigo-300/80">
+                      <span>Saved Scenarios ({savedScenarios.length})</span>
+                      {activeScenarioId && (
+                        <button onClick={handleRenameActiveScenario} className="text-cyan-300 underline">
+                          Rename Active
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {savedScenarios.map((s) => (
+                        <div
+                          key={s.id}
+                          className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono ${
+                            activeScenarioId === s.id
+                              ? 'bg-cyan-400/20 border-cyan-400 text-cyan-200'
+                              : 'bg-indigo-950/70 border-indigo-500/30 text-indigo-200'
+                          }`}
+                        >
+                          <button
+                            onClick={() => {
+                              setActiveScenarioId(s.id);
+                              setScenarioName(s.name);
+                              if (s.estimated_cost_usd) setEstimatedCostUsd(s.estimated_cost_usd);
+                              if (s.adjustments) {
+                                setSimElecKwh(Math.round(currentElecKwh * (1 - (s.adjustments.electricity_percent || 0) / 100)));
+                                setSimTransKm(Math.round(currentTransKm * (1 - (s.adjustments.transport_percent || 0) / 100)));
+                                setSimFoodKg(Math.round(currentFoodKg * (1 - (s.adjustments.food_waste_percent || 0) / 100)));
+                              }
+                            }}
+                            className="truncate max-w-[130px]"
+                          >
+                            {s.name}
+                          </button>
+                          {!s.is_template && (
+                            <button onClick={() => handleDeleteScenario(s.id)} className="text-rose-300 hover:text-rose-200">
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right 7 Cols: 3D Cyber Simulation Chamber + Baseline vs Simulated Differential */}
+          <div className="lg:col-span-7 space-y-6">
+            <div className="rounded-2xl h-80 relative overflow-hidden border border-cyan-400/30 bg-[#09051d] shadow-2xl">
+              <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+                <span className="px-3 py-1 rounded-lg bg-[#09051d]/90 border border-cyan-400/40 text-[10px] font-mono text-cyan-300 font-bold">
+                  {preview3DMode === 'simulated'
+                    ? `SIMULATED PROJECTION (-${simulationResult?.reduction_percentage ?? 0}%)`
+                    : 'ACTUAL MEASURED BASELINE'}
+                </span>
+                <div className="flex bg-[#09051d]/90 border border-indigo-500/40 rounded-lg p-0.5 text-[10px] font-mono">
+                  <button
+                    onClick={() => setPreview3DMode('simulated')}
+                    className={`px-2.5 py-0.5 rounded ${preview3DMode === 'simulated' ? 'bg-cyan-400 text-slate-950 font-bold' : 'text-indigo-200'}`}
+                  >
+                    Simulated
+                  </button>
+                  <button
+                    onClick={() => setPreview3DMode('baseline')}
+                    className={`px-2.5 py-0.5 rounded ${preview3DMode === 'baseline' ? 'bg-slate-600 text-white font-bold' : 'text-indigo-200'}`}
+                  >
+                    Baseline
+                  </button>
                 </div>
               </div>
 
-              <button
-                onClick={handleSaveScenario}
-                className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider hover:brightness-110 active:scale-95 shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
-              >
-                <Save className="w-4 h-4" />
-                Save as Scenario for Committee Comparison
-              </button>
-            </div>
-          </div>
-        </div>
+              <div className="absolute top-3 right-3 z-10">
+                <select
+                  value={selectedBuildingId}
+                  onChange={(e) => setSelectedBuildingId(Number(e.target.value))}
+                  className="bg-[#09051d]/90 border border-indigo-400/40 text-cyan-300 text-[11px] font-mono rounded-lg px-2.5 py-1"
+                >
+                  {buildings.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
 
-        {/* RIGHT COLUMN: 3D DIGITAL TWIN & REAL-TIME IMPACT DASHBOARD (6 Cols) */}
-        <div className="lg:col-span-6 space-y-6">
-          {/* 3D Campus Scene Reflecting Simulated Levers */}
-          <div className="glass-card h-72 relative overflow-hidden">
-            <div className="absolute top-3 left-3 z-10 flex items-center gap-2 px-3 py-1 rounded bg-slate-950/80 border border-emerald-500/30 text-[10px] font-mono text-emerald-400 backdrop-blur-md">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>3D SPATIAL RESPONSE GLOW ACTIVE</span>
-            </div>
-
-            <div className="absolute top-3 right-3 z-10">
-              <select
-                value={selectedBuildingId}
-                onChange={(e) => setSelectedBuildingId(Number(e.target.value))}
-                className="bg-slate-950/80 border border-emerald-500/30 text-emerald-300 text-[11px] font-mono rounded px-2 py-1 focus:outline-none"
-              >
-                {buildings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    Focus: {b.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <CanvasErrorBoundary>
-              <Suspense fallback={<CanvasLoadingFallback text="Updating 3D Simulation Mesh..." />}>
-                <Canvas camera={{ position: [14, 11, 14], fov: 42 }}>
-                  <SceneSetup enableControls={true} enableStars={false} fog={true} />
-                  <FloatingParticles count={50} area={20} speed={0.2} />
-                  <CampusModel3D
+              <CanvasErrorBoundary>
+                <Suspense fallback={<CanvasLoadingFallback text="Rendering Cyber Simulation 3D..." />}>
+                  <CampusViewport3D
+                    buildings={buildings}
                     selectedBuildingId={selectedBuildingId}
-                    buildingData={buildings}
-                    isSimulationMode={true}
+                    onBuildingClick={(id) => setSelectedBuildingId(id)}
+                    isSimulationMode={preview3DMode === 'simulated'}
+                    sceneTheme="cyber"
+                    particleCount={55}
+                    enableStars={true}
                     simulationImprovements={{
-                      electricity_reduction: calcPercent(currentElecKwh, simElecKwh),
+                      electricity_reduction: preview3DMode === 'simulated' ? calcPercent(currentElecKwh, simElecKwh) : 0,
+                      transport_reduction: preview3DMode === 'simulated' ? calcPercent(currentTransKm, simTransKm) : 0,
+                      waste_reduction: preview3DMode === 'simulated' ? calcPercent(currentFoodKg, simFoodKg) : 0,
                     }}
                   />
-                </Canvas>
-              </Suspense>
-            </CanvasErrorBoundary>
-          </div>
-
-          {/* Real-Time Impact Metric Cards */}
-          {simulationResult && (
-            <div className="space-y-4">
-              {/* Savings Highlight Box */}
-              <div className="p-6 rounded-2xl bg-gradient-to-br from-emerald-950/70 via-slate-900/90 to-teal-950/70 border border-emerald-500/40 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <span className="text-xs font-mono uppercase tracking-widest text-emerald-400 block mb-1">
-                    Projected Carbon Abatement
-                  </span>
-                  <div className="text-4xl font-black text-white">
-                    -{simulationResult.carbon_saved_kg.toLocaleString()}{' '}
-                    <span className="text-base font-normal text-emerald-400 font-mono">kg CO₂e</span>
-                  </div>
-                  <span className="text-xs text-slate-300 font-mono mt-1 block">
-                    = -{simulationResult.carbon_saved_tonnes} Metric Tonnes Avoided Monthly
-                  </span>
-                </div>
-
-                <div className="px-5 py-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-right">
-                  <span className="text-3xl font-black font-mono text-emerald-400">
-                    -{simulationResult.reduction_percentage}%
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-400 block mt-0.5">
-                    Net Abatement
-                  </span>
-                </div>
-              </div>
-
-              {/* Tangible Environmental Equivalents */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-xl bg-slate-900/60 border border-emerald-500/20 text-center">
-                  <span className="text-[10px] font-mono uppercase text-slate-400 block">Urban Trees Planted</span>
-                  <span className="text-xl font-bold font-mono text-emerald-400">
-                    {Math.round(simulationResult.carbon_saved_kg / 21.77).toLocaleString()}
-                  </span>
-                  <span className="text-[9px] text-slate-500 block">EPA: 21.8 kg/yr</span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/60 border border-sky-500/20 text-center">
-                  <span className="text-[10px] font-mono uppercase text-slate-400 block">Passenger Cars Off Road</span>
-                  <span className="text-xl font-bold font-mono text-sky-400">
-                    {Math.round((simulationResult.carbon_saved_kg / 383) * 10) / 10}
-                  </span>
-                  <span className="text-[9px] text-slate-500 block">Cars / month</span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/60 border border-amber-500/20 text-center">
-                  <span className="text-[10px] font-mono uppercase text-slate-400 block">Utility Bill Savings</span>
-                  <span className="text-xl font-bold font-mono text-amber-300">
-                    ${Math.round(simulationResult.carbon_saved_kg * 0.16).toLocaleString()}
-                  </span>
-                  <span className="text-[9px] text-slate-500 block">Estimated monthly</span>
-                </div>
-              </div>
-
-              {/* Side-by-Side Baseline vs Simulated Comparison */}
-              <div className="grid grid-cols-2 gap-4">
-                {/* Actual Baseline */}
-                <div className="glass-card p-4 space-y-2 border-slate-700">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block pb-1 border-b border-slate-800">
-                    ACTUAL BASELINE DATA
-                  </span>
-                  <div className="text-xl font-black text-slate-200">
-                    {simulationResult.baseline_emissions_kg.toLocaleString()}{' '}
-                    <span className="text-xs font-normal text-slate-400 font-mono">kg</span>
-                  </div>
-                  <div className="space-y-1 text-[11px] font-mono text-slate-400 pt-1">
-                    <div>Power: {currentElecKwh.toLocaleString()} kWh</div>
-                    <div>Transit: {currentTransKm.toLocaleString()} km</div>
-                  </div>
-                </div>
-
-                {/* Simulated Scenario */}
-                <div className="glass-card p-4 space-y-2 border-emerald-500/40 bg-emerald-950/20">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 block pb-1 border-b border-emerald-500/20">
-                    SIMULATED SCENARIO DATA
-                  </span>
-                  <div className="text-xl font-black text-emerald-300">
-                    {simulationResult.simulated_emissions_kg.toLocaleString()}{' '}
-                    <span className="text-xs font-normal text-emerald-400 font-mono">kg</span>
-                  </div>
-                  <div className="space-y-1 text-[11px] font-mono text-emerald-400 pt-1">
-                    <div>Power: {simElecKwh.toLocaleString()} kWh</div>
-                    <div>Transit: {simTransKm.toLocaleString()} km</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Category-Wise Delta Comparison Chart */}
-              <div className="glass-card p-5 space-y-3">
-                <span className="text-xs font-mono uppercase tracking-wider text-slate-400 block">
-                  Category Abatement Breakdown (kg CO₂e)
-                </span>
-                <div className="h-44 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={simulationResult.categories}
-                      margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(16, 185, 129, 0.1)" />
-                      <XAxis dataKey="name" stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                      <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                          border: '1px solid rgba(16, 185, 129, 0.3)',
-                          borderRadius: '8px',
-                          fontSize: '11px',
-                          color: '#f8fafc',
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace' }} />
-                      <Bar dataKey="baseline" name="Baseline" fill="#475569" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="simulated" name="Simulated Target" fill="#10b981" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
+                </Suspense>
+              </CanvasErrorBoundary>
             </div>
-          )}
+
+            {simulationResult && (
+              <>
+                {/* Strong Visual Distinction: Baseline vs Simulated */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="rounded-2xl p-5 bg-[#121024] border border-slate-700/80 space-y-2">
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 block">
+                      ACTUAL MEASURED BASELINE (PROTECTED)
+                    </span>
+                    <div className="font-space text-3xl font-bold text-slate-200">
+                      {simulationResult.baseline_emissions_kg.toLocaleString()} <span className="text-xs font-mono text-slate-400">kg CO₂e</span>
+                    </div>
+                    <div className="text-xs font-mono text-slate-400">
+                      {currentElecKwh.toLocaleString()} kWh • {currentTransKm.toLocaleString()} km
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl p-5 bg-gradient-to-br from-[#0d2240] to-[#170f3b] border-2 border-cyan-400/50 space-y-2">
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-cyan-300 font-bold block">
+                      SIMULATED TARGET PROJECTION (-{simulationResult.reduction_percentage}%)
+                    </span>
+                    <div className="font-space text-3xl font-bold text-cyan-300">
+                      {simulationResult.simulated_emissions_kg.toLocaleString()} <span className="text-xs font-mono text-white">kg CO₂e</span>
+                    </div>
+                    <div className="text-xs font-mono text-cyan-200 font-semibold">
+                      Saved: -{simulationResult.carbon_saved_kg.toLocaleString()} kg ({simulationResult.carbon_saved_tonnes} tonnes)
+                    </div>
+                  </div>
+                </div>
+
+                {/* Equivalents + Category Chart */}
+                <div className="rounded-2xl p-5 bg-[#110b2e] border border-indigo-500/30 space-y-4">
+                  <div className="grid grid-cols-3 gap-3 text-center font-mono">
+                    <div className="p-3 rounded-xl bg-[#0a061e] border border-cyan-500/20">
+                      <span className="text-[10px] text-indigo-300 block uppercase">Trees Equiv.</span>
+                      <span className="text-lg font-bold text-cyan-300">
+                        {Math.round(simulationResult.carbon_saved_kg / 21.77).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0a061e] border border-violet-500/20">
+                      <span className="text-[10px] text-indigo-300 block uppercase">Cars Off Road</span>
+                      <span className="text-lg font-bold text-violet-300">
+                        {Math.round((simulationResult.carbon_saved_kg / 383) * 10) / 10}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0a061e] border border-fuchsia-500/20">
+                      <span className="text-[10px] text-indigo-300 block uppercase">Est. Savings</span>
+                      <span className="text-lg font-bold text-fuchsia-300">
+                        ${Math.round(simulationResult.carbon_saved_kg * 0.16).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-48 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={simulationResult.categories} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(165, 180, 252, 0.12)" />
+                        <XAxis dataKey="name" stroke="#818cf8" tick={{ fontSize: 11, fill: '#c7d2fe' }} />
+                        <YAxis stroke="#818cf8" tick={{ fontSize: 11, fill: '#c7d2fe' }} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#080518',
+                            border: '1px solid #22d3ee',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            color: '#f8fafc',
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace' }} />
+                        <Bar dataKey="baseline" name="Baseline (kg)" fill="#475569" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="simulated" name="Simulated (kg)" fill="#22d3ee" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

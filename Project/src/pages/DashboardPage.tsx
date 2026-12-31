@@ -1,100 +1,95 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
-import { Canvas } from '@react-three/fiber';
-import DashboardTwin3D from '../components/3d/DashboardTwin3D';
-import CanvasContainer, { CanvasErrorBoundary } from '../components/3d/CanvasContainer';
+import CanvasContainer, { CanvasLoadingFallback } from '../components/3d/CanvasContainer';
 import { api } from '../utils/api';
 import {
   CampusDashboardData,
-  Building,
   BriefingResponse,
   AnomalyAlert,
   AIRecommendation,
   BuildingRanking,
+  SustainabilityTarget,
+  ImpactCalculation,
 } from '../types';
 import {
-  LineChart,
-  Line,
+  TrendingDown,
+  Zap,
+  Building2,
+  Leaf,
+  ChevronRight,
+  Activity,
+  Sparkles,
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  Recycle,
+} from 'lucide-react';
+import {
+  AreaChart,
+  Area,
   BarChart,
   Bar,
-  PieChart,
-  Pie,
-  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  AreaChart,
-  Area,
 } from 'recharts';
-import {
-  TrendingDown,
-  TrendingUp,
-  Zap,
-  Flame,
-  Droplets,
-  Recycle,
-  Building2,
-  Leaf,
-  ShieldCheck,
-  ChevronRight,
-  ArrowUpRight,
-  Activity,
-  Layers,
-  Sparkles,
-  FileText,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  RefreshCw,
-  Users,
-  Compass,
-  ArrowRight,
-  Sliders,
-} from 'lucide-react';
 
-const PIE_COLORS = ['#10b981', '#34d399', '#38bdf8', '#fbbf24', '#a855f7'];
+const DashboardTwin3D = lazy(() => import('../components/3d/DashboardTwin3D'));
+const Earth3D = lazy(() => import('../components/3d/Earth3D'));
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<CampusDashboardData | null>(null);
+  const [latestCalc, setLatestCalc] = useState<ImpactCalculation | null>(null);
   const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
   const [anomalies, setAnomalies] = useState<AnomalyAlert[]>([]);
   const [actions, setActions] = useState<AIRecommendation[]>([]);
   const [rankings, setRankings] = useState<BuildingRanking[]>([]);
+  const [targets, setTargets] = useState<SustainabilityTarget[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshingBriefing, setIsRefreshingBriefing] = useState(false);
 
+  const [showTargetForm, setShowTargetForm] = useState(false);
+  const [newTargetDesc, setNewTargetDesc] = useState('');
+  const [newTargetPct, setNewTargetPct] = useState(30);
+  const [newTargetDeadline, setNewTargetDeadline] = useState('2030-12-31');
+
+  const [followupAnalysis, setFollowupAnalysis] = useState<{ provider: string; analysis: string } | null>(null);
+  const [isAnalyzingFollowup, setIsAnalyzingFollowup] = useState(false);
+  const [hero3DMode, setHero3DMode] = useState<'twin' | 'earth'>('twin');
+
   useEffect(() => {
     let isMounted = true;
-
     async function loadAllDashboardData() {
       try {
-        const [summaryRes, briefingRes, anomaliesRes, actionsRes, rankingsRes] =
+        const [summaryRes, calcsRes, briefingRes, anomaliesRes, actionsRes, rankingsRes, targetsRes] =
           await Promise.allSettled([
             api.getCampusSummary(),
+            api.getCalculations(),
             api.getCampusBriefing(),
             api.getAnomalies(),
             api.getActions(),
             api.getBuildingRankings(),
+            api.getTargets(),
           ]);
 
         if (!isMounted) return;
-
         if (summaryRes.status === 'fulfilled') setData(summaryRes.value);
+        if (calcsRes.status === 'fulfilled' && calcsRes.value.length > 0) setLatestCalc(calcsRes.value[0]);
         if (briefingRes.status === 'fulfilled') setBriefing(briefingRes.value);
         if (anomaliesRes.status === 'fulfilled') setAnomalies(anomaliesRes.value);
         if (actionsRes.status === 'fulfilled') setActions(actionsRes.value);
         if (rankingsRes.status === 'fulfilled') setRankings(rankingsRes.value);
+        if (targetsRes.status === 'fulfilled') setTargets(targetsRes.value);
       } catch (err) {
-        console.warn('Dashboard fetch issue, falling back to defaults', err);
+        console.warn('Dashboard telemetry load notice:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
     }
-
     loadAllDashboardData();
     return () => {
       isMounted = false;
@@ -104,8 +99,8 @@ export default function DashboardPage() {
   const refreshBriefing = async () => {
     setIsRefreshingBriefing(true);
     try {
-      const freshBriefing = await api.getCampusBriefing();
-      setBriefing(freshBriefing);
+      const fresh = await api.getCampusBriefing();
+      setBriefing(fresh);
     } catch (e) {
       console.warn('Failed to refresh briefing', e);
     } finally {
@@ -120,472 +115,540 @@ export default function DashboardPage() {
         : currentStatus === 'In Progress'
         ? 'Completed'
         : 'Planned';
-
     try {
       const updated = await api.updateRecommendationStatus(id, nextStatus as any);
-      setActions((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status: updated.status } : a))
-      );
+      setActions((prev) => prev.map((a) => (a.id === id ? { ...a, status: updated.status } : a)));
     } catch (e) {
       console.warn('Failed to update action status', e);
     }
   };
 
+  const handleAssignDept = async (id: number, dept: string) => {
+    try {
+      await api.assignAction(id, { responsible_department: dept });
+      setActions((prev) => prev.map((a) => (a.id === id ? { ...a, responsible_department: dept } : a)));
+    } catch (e) {
+      console.warn('Department assign failed', e);
+    }
+  };
+
+  const handleCreateTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTargetDesc.trim()) return;
+    try {
+      const baseKg = latestCalc?.total_kg_co2e || data?.latest?.total_emissions_kg_co2 || 10261;
+      const created = await api.createTarget({
+        target_description: newTargetDesc.trim(),
+        baseline_emissions_kg: baseKg,
+        target_reduction_percentage: newTargetPct,
+        deadline: newTargetDeadline,
+        current_progress_percentage: 0,
+      });
+      setTargets((prev) => [...prev, created]);
+      setNewTargetDesc('');
+      setShowTargetForm(false);
+    } catch (err) {
+      console.warn('Create target error:', err);
+    }
+  };
+
+  const handleRunFollowupAnalysis = async () => {
+    setIsAnalyzingFollowup(true);
+    try {
+      const res = await api.analyzeActionFollowup();
+      setFollowupAnalysis(res);
+    } catch (err) {
+      console.warn('Followup analysis failed', err);
+    } finally {
+      setIsAnalyzingFollowup(false);
+    }
+  };
+
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[60vh]">
-        <div className="w-12 h-12 rounded-full border-2 border-emerald-500/20 border-t-emerald-400 animate-spin mb-4" />
-        <p className="text-sm font-mono text-emerald-400/80 uppercase tracking-widest">
-          Aggregating Campus Telemetry & Intelligence...
+      <div className="max-w-[1400px] mx-auto px-6 py-20 flex flex-col items-center justify-center min-h-[60vh]">
+        <div className="w-10 h-10 rounded-full border-2 border-cyan-500/20 border-t-cyan-400 animate-spin mb-4" />
+        <p className="text-xs font-mono text-cyan-400 uppercase tracking-widest">
+          Synchronizing Command Centre Telemetry...
         </p>
       </div>
     );
   }
 
-  const latest = data?.latest || {
-    month: '2026-10',
-    total_electricity_kwh: 68420,
-    total_emissions_kg_co2: 32640,
-    total_water_gallons: 142000,
-    total_waste_tons: 24.5,
-    total_recycled_tons: 10.2,
-    renewable_percentage: 28.4,
-    campus_sustainability_score: 76.5,
-  };
-
+  const latest = data?.latest;
   const history = data?.history || [];
   const buildings = data?.buildings || [];
-  const trend = data?.trend || { emissions_change: -4.2, electricity_change: -2.8 };
 
-  // Calculate gross, avoided credits, and net
-  const grossEmissionsKg = latest.total_emissions_kg_co2;
-  const avoidedCreditsKg = Math.round(latest.total_recycled_tons * 183);
-  const netEmissionsKg = Math.max(0, grossEmissionsKg - avoidedCreditsKg);
-  const netEmissionsTonnes = Math.round((netEmissionsKg / 1000) * 10) / 10;
-
-  // Category breakdown for pie chart
-  const pieData = [
-    { name: 'Grid Electricity (Scope 2)', value: Math.round(latest.total_electricity_kwh * 0.417) },
-    { name: 'Transit Fleet (Scope 1)', value: 8400 },
-    { name: 'Solid Waste Landfill (Scope 3)', value: Math.round(latest.total_waste_tons * 587) },
-    { name: 'Recycling Offset (Avoided)', value: avoidedCreditsKg },
-  ];
+  const grossKg = latestCalc?.gross_emissions_kg ?? latest?.total_emissions_kg_co2 ?? 0;
+  const avoidedKg = latestCalc?.avoided_emissions_kg ?? 0;
+  const netKg = latestCalc?.total_kg_co2e ?? Math.max(0, grossKg - avoidedKg);
+  const netTonnes = Math.round((netKg / 1000) * 100) / 100;
+  const totalElecKwh = latest?.total_electricity_kwh ?? 0;
+  const renewablePct = latest?.renewable_percentage ?? 0;
+  const greenScore = latest?.campus_sustainability_score ?? 0;
+  const auditMonth = latestCalc?.reporting_period || latest?.month || 'Current';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* ── HEADER ROW WITH MINI 3D EARTH ──────────────────────────── */}
-      <div className="glass-card p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 relative overflow-hidden">
-        <div className="space-y-2 z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            TELEMETRY ACTIVE • AUDIT PERIOD {latest.month}
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-            Campus Environmental Intelligence
-          </h1>
-          <p className="text-slate-400 text-sm max-w-xl">
-            Live emissions telemetry, energy consumption profiling, and facility-level
-            sustainability compliance benchmarks.
-          </p>
-        </div>
-
-        {/* 3D Campus Digital Twin Telemetry Nexus Widget */}
-        <div className="w-56 h-48 sm:w-64 sm:h-52 relative flex-shrink-0 z-10 rounded-2xl overflow-hidden border border-emerald-500/30 bg-slate-950/70 shadow-2xl">
-          <CanvasContainer
-            camera={{ position: [0, 2.5, 4.2], fov: 48 }}
-            fallbackText="Loading Campus Twin..."
-          >
-            <DashboardTwin3D
-              totalEmissions={data?.latest?.total_emissions_kg_co2}
-              totalEnergy={data?.latest?.total_electricity_kwh}
-              onBuildingSelect={(bName) => navigate('/campus')}
-            />
-          </CanvasContainer>
-          <div className="absolute bottom-2 right-2 text-[10px] font-mono text-emerald-400/90 bg-slate-950/90 px-2 py-0.5 rounded border border-emerald-500/40 pointer-events-none flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            3D Twin Nexus
-          </div>
-        </div>
-
-        {/* Glow backdrop */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-      </div>
-
-      {/* ── DYNAMIC GEMINI EXECUTIVE BRIEFING CARD ────────────────────── */}
-      <div className="glass-card p-6 border-l-4 border-l-teal-400 relative overflow-hidden bg-gradient-to-r from-slate-950 via-slate-900 to-teal-950/20">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-300">
-              <Sparkles className="w-4 h-4 animate-pulse" />
-            </div>
+    <div className="min-h-screen bg-[#0c0f14] text-slate-100">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* ── COMMAND CENTRE TOP TICKER BAR ────────────────────────── */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-1 bg-cyan-400 rounded-full" />
             <div>
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                Your Campus Intelligence Briefing
-                <span className="text-[10px] font-mono px-2 py-0.2 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-normal">
-                  {briefing?.provider || 'gemini-flash-lite-latest'}
-                </span>
-              </h2>
-              <span className="text-[10px] text-slate-400 font-mono">
-                Generated from live verified MySQL audit records
-              </span>
+              <div className="flex items-center gap-2 text-[11px] font-mono text-cyan-400 uppercase tracking-widest">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Environmental Command Centre • Period {auditMonth}</span>
+              </div>
+              <h1 className="font-space text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Live Operations & Emissions Monitor
+              </h1>
             </div>
           </div>
 
-          <button
-            onClick={refreshBriefing}
-            disabled={isRefreshingBriefing}
-            className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs font-mono text-slate-300 flex items-center gap-1.5 transition-colors"
-          >
-            <RefreshCw className={`w-3 h-3 ${isRefreshingBriefing ? 'animate-spin text-teal-400' : ''}`} />
-            <span>Regenerate</span>
-          </button>
-        </div>
-
-        <div className="text-xs text-slate-300 leading-relaxed font-sans space-y-1.5 pl-1 whitespace-pre-line">
-          {briefing?.briefing || (
-            <>
-              • Campus emissions stand at **{netEmissionsTonnes} metric tonnes CO₂e**, with **Grid Electricity** driving 50.8% of the footprint across 10 monitored facilities.
-              • Facility monitoring flags **2 active anomaly alerts**, notably laboratory HVAC baseload surge requiring submeter inspection.
-              • Institutional decarbonization target is on track: **2030 Climate Commitment is at 42.5% completion**.
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* ── KEY PERFORMANCE STATS (5-COLUMN EXECUTIVE GRID) ──────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Card 1: Gross Carbon Emissions */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider">Gross Footprint</span>
-            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400">
-              <Leaf className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">
-            {grossEmissionsKg.toLocaleString()}
-            <span className="text-xs font-normal text-emerald-400 ml-1 font-mono">kg CO₂e</span>
-          </div>
-          <div className="mt-2 text-[10px] font-mono text-slate-400">
-            Scope 1 + Scope 2 + Landfill
-          </div>
-        </div>
-
-        {/* Card 2: Avoided Recycling Credits */}
-        <div className="glass-card p-5 relative overflow-hidden border-emerald-500/30">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider">Avoided Credits</span>
-            <div className="p-1.5 rounded-lg bg-teal-500/10 text-teal-400">
-              <Recycle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-teal-400">
-            -{avoidedCreditsKg.toLocaleString()}
-            <span className="text-xs font-normal text-slate-400 ml-1 font-mono">kg CO₂e</span>
-          </div>
-          <div className="mt-2 text-[10px] font-mono text-teal-400/80">
-            EPA WARM Material Diversion
-          </div>
-        </div>
-
-        {/* Card 3: Net Carbon Footprint */}
-        <div className="glass-card p-5 relative overflow-hidden bg-gradient-to-br from-slate-900 to-emerald-950/40">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-300 font-bold">Net Audited Footprint</span>
-            <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-300">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">
-            {netEmissionsTonnes}
-            <span className="text-xs font-normal text-emerald-300 ml-1 font-mono">tonnes CO₂e</span>
-          </div>
-          <div className="mt-2 text-[10px] font-mono text-emerald-400 flex items-center gap-1">
-            <TrendingDown className="w-3 h-3" />
-            <span>{Math.abs(trend.emissions_change)}% vs prior month</span>
-          </div>
-        </div>
-
-        {/* Card 4: Grid Electricity */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider">Electricity</span>
-            <div className="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400">
-              <Zap className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">
-            {latest.total_electricity_kwh.toLocaleString()}
-            <span className="text-xs font-normal text-cyan-400 ml-1 font-mono">kWh</span>
-          </div>
-          <div className="mt-2 text-[10px] font-mono text-slate-400">
-            {latest.renewable_percentage}% from rooftop solar
-          </div>
-        </div>
-
-        {/* Card 5: Campus Eco Score */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider">Campus Green Score</span>
-            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400">
-              <Sparkles className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-emerald-400">
-            {latest.campus_sustainability_score}
-            <span className="text-xs font-normal text-slate-400 ml-1 font-mono">/ 100</span>
-          </div>
-          <div className="mt-2 text-[10px] font-mono text-slate-400">
-            Target 2030: 42.5% On Track
-          </div>
-        </div>
-      </div>
-
-      {/* ── CHARTS ROW: EMISSIONS TREND & BUILDING RANKINGS ───────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Monthly Emissions Trend */}
-        <div className="glass-card p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Activity className="w-4 h-4 text-emerald-400" />
-                Monthly Emissions Profile (kg CO₂e)
-              </h2>
-              <p className="text-xs text-slate-400 font-mono">12-Month Audited Carbon Trajectory</p>
-            </div>
-            <span className="text-xs font-mono px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Audited
-            </span>
-          </div>
-
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={history} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="emissionsGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(16, 185, 129, 0.1)" />
-                <XAxis dataKey="month" stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: '#f8fafc',
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="total_emissions_kg_co2"
-                  stroke="#10b981"
-                  strokeWidth={2.5}
-                  fillOpacity={1}
-                  fill="url(#emissionsGrad)"
-                  name="Emissions (kg CO₂)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Fair Normalized Building Rankings (EUI in kWh/sqft) */}
-        <div className="glass-card p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-emerald-400" />
-                Fair Building Energy Intensity (EUI)
-              </h2>
-              <p className="text-xs text-slate-400 font-mono">Normalized kWh per square foot</p>
-            </div>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/calculator"
+              className="px-3.5 py-2 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-semibold hover:bg-cyan-500/25 transition-colors"
+            >
+              + New Audit Entry
+            </Link>
             <Link
               to="/campus"
-              className="text-xs font-mono text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+              className="px-3.5 py-2 rounded-md bg-[#161b24] border border-slate-700 text-slate-300 text-xs font-mono hover:text-white transition-colors"
             >
-              <span>3D Explorer</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              Full 3D Map
             </Link>
           </div>
+        </div>
 
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={(rankings.length > 0 ? rankings : buildings).slice(0, 7) as any}
-                layout="vertical"
-                margin={{ top: 5, right: 20, left: 40, bottom: 5 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(16, 185, 129, 0.1)" />
-                <XAxis type="number" stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  stroke="#64748b"
-                  tick={{ fontSize: 11, fill: '#94a3b8' }}
-                  width={110}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: '#f8fafc',
-                  }}
-                />
-                <Bar
-                  dataKey={rankings.length > 0 ? 'eui_kwh_per_sqft' : 'latest_electricity'}
-                  fill="#059669"
-                  radius={[0, 4, 4, 0]}
-                  name={rankings.length > 0 ? 'EUI (kWh/sqft)' : 'Electricity (kWh)'}
-                />
-              </BarChart>
-            </ResponsiveContainer>
+        {/* ── TOP KPI STRIP (SHARP CHARCOAL COMMAND TILES) ─────────── */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-[#131820] border border-slate-800 border-l-4 border-l-cyan-400 rounded-lg p-4">
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase">
+              <span>Net Audited Footprint</span>
+              <Leaf className="w-3.5 h-3.5 text-cyan-400" />
+            </div>
+            <div className="mt-2 font-space text-2xl sm:text-3xl font-bold text-white">
+              {netKg.toLocaleString()} <span className="text-xs font-mono text-cyan-400">kg CO₂e</span>
+            </div>
+            <div className="mt-1 text-[11px] font-mono text-slate-500">
+              {netTonnes} metric tonnes net
+            </div>
+          </div>
+
+          <div className="bg-[#131820] border border-slate-800 border-l-4 border-l-emerald-400 rounded-lg p-4">
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase">
+              <span>Gross / Avoided Credits</span>
+              <Recycle className="w-3.5 h-3.5 text-emerald-400" />
+            </div>
+            <div className="mt-2 font-space text-2xl sm:text-3xl font-bold text-emerald-300">
+              -{avoidedKg.toLocaleString()} <span className="text-xs font-mono text-slate-400">kg offset</span>
+            </div>
+            <div className="mt-1 text-[11px] font-mono text-slate-500">
+              Gross total: {grossKg.toLocaleString()} kg
+            </div>
+          </div>
+
+          <div className="bg-[#131820] border border-slate-800 border-l-4 border-l-sky-400 rounded-lg p-4">
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase">
+              <span>Metered Electricity</span>
+              <Zap className="w-3.5 h-3.5 text-sky-400" />
+            </div>
+            <div className="mt-2 font-space text-2xl sm:text-3xl font-bold text-white">
+              {totalElecKwh.toLocaleString()} <span className="text-xs font-mono text-sky-400">kWh</span>
+            </div>
+            <div className="mt-1 text-[11px] font-mono text-slate-500">
+              Solar generation offset: {renewablePct}%
+            </div>
+          </div>
+
+          <div className="bg-[#131820] border border-slate-800 border-l-4 border-l-teal-400 rounded-lg p-4">
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 uppercase">
+              <span>Campus Green Index</span>
+              <Sparkles className="w-3.5 h-3.5 text-teal-400" />
+            </div>
+            <div className="mt-2 font-space text-2xl sm:text-3xl font-bold text-teal-300">
+              {greenScore} <span className="text-xs font-mono text-slate-500">/ 100</span>
+            </div>
+            <div className="mt-1 text-[11px] font-mono text-slate-500">
+              Target 1 progress: {targets[0]?.current_progress_percentage ?? 0}%
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* ── ANOMALY DETECTION & SUSTAINABILITY ACTION TRACKER ────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Anomaly Detection Alerts */}
-        <div className="glass-card p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <h3 className="text-sm font-bold text-white">Facility Energy & Emission Anomalies</h3>
+        {/* ── ASYMMETRIC MONITORING GRID (8 COLS ANALYTICS / 4 COLS 3D+TARGETS) ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left 8 Cols: Trajectory + Fair Building EUI */}
+          <div className="lg:col-span-8 space-y-6">
+            {/* Emissions Trajectory */}
+            <div className="bg-[#131820] border border-slate-800 rounded-lg p-5">
+              <div className="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2 font-space">
+                    <Activity className="w-4 h-4 text-cyan-400" />
+                    Audited Emissions Trajectory (kg CO₂e)
+                  </h2>
+                  <p className="text-[11px] text-slate-400 font-mono">Saved calculation_history timeline</p>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                  MYSQL TELEMETRY
+                </span>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={history} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="cmdCyanGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#22d3ee" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.1)" />
+                    <XAxis dataKey="month" stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0c0f14',
+                        border: '1px solid #22d3ee',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        color: '#f8fafc',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="total_emissions_kg_co2"
+                      stroke="#22d3ee"
+                      strokeWidth={2.2}
+                      fillOpacity={1}
+                      fill="url(#cmdCyanGrad)"
+                      name="Net Emissions (kg CO₂e)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/30">
-              {anomalies.length} Alerts
-            </span>
-          </div>
 
-          <div className="space-y-3">
-            {anomalies.length > 0 ? (
-              anomalies.map((a) => (
-                <div
-                  key={a.id}
-                  className="p-3.5 rounded-xl bg-slate-950/60 border border-amber-500/20 text-xs space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-white">{a.building_name || 'Science Complex'}</span>
-                    <span className="px-2 py-0.2 rounded text-[10px] font-mono font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                      +{a.percentage_change || a.percentage_deviation || 38.4}% Shift
+            {/* Facility Energy Intensity + Executive Briefing Row */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="bg-[#131820] border border-slate-800 rounded-lg p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2 font-space">
+                    <Building2 className="w-4 h-4 text-emerald-400" />
+                    Building Green Scores
+                  </h2>
+                  <Link to="/campus" className="text-[11px] font-mono text-cyan-400 hover:underline flex items-center gap-0.5">
+                    3D Map <ChevronRight className="w-3 h-3" />
+                  </Link>
+                </div>
+                <div className="h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={(rankings.length > 0 ? rankings : buildings).slice(0, 6) as any}
+                      layout="vertical"
+                      margin={{ top: 4, right: 16, left: 20, bottom: 4 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.1)" />
+                      <XAxis type="number" domain={[0, 100]} stroke="#64748b" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                      <YAxis type="category" dataKey="name" stroke="#64748b" tick={{ fontSize: 10, fill: '#cbd5e1' }} width={95} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#0c0f14',
+                          border: '1px solid #34d399',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          color: '#f8fafc',
+                        }}
+                      />
+                      <Bar dataKey="sustainability_score" fill="#34d399" radius={[0, 3, 3, 0]} name="Green Score" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Gemini Briefing Console */}
+              <div className="bg-[#131820] border border-slate-800 border-t-2 border-t-cyan-400 rounded-lg p-5 flex flex-col justify-between space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-white font-space flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-cyan-400" />
+                      Gemini Executive Briefing
+                    </h3>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      Model: {briefing?.provider || 'gemini-flash-lite-latest'}
                     </span>
                   </div>
-                  <p className="text-slate-300 text-[11px] leading-relaxed">
-                    {a.alert_description || a.description}
-                  </p>
-                  {a.ai_hypothesis && (
-                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-teal-300">
-                      💡 {a.ai_hypothesis}
-                    </div>
-                  )}
+                  <button
+                    onClick={refreshBriefing}
+                    disabled={isRefreshingBriefing}
+                    className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700"
+                    title="Refresh Briefing"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingBriefing ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
-              ))
-            ) : (
-              <div className="p-4 rounded-xl bg-slate-950/40 border border-slate-800 text-xs text-slate-400 font-mono text-center">
-                All facility meters operating within baseline threshold limits (±10%).
+
+                <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line flex-1 overflow-y-auto max-h-48 pr-1">
+                  {briefing?.briefing || 'Synthesizing campus executive briefing from MySQL audits...'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right 4 Cols: 3D Telemetry Monitor + Anomalies + Targets */}
+          <div className="lg:col-span-4 space-y-6">
+            {/* 3D Monitor Console */}
+            <div className="bg-[#131820] border border-slate-800 rounded-lg overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#0f131a] border-b border-slate-800 flex items-center justify-between">
+                <span className="text-[11px] font-mono text-cyan-300 uppercase font-semibold">
+                  3D Telemetry Nexus
+                </span>
+                <div className="flex bg-slate-900 border border-slate-700 rounded p-0.5 text-[10px] font-mono">
+                  <button
+                    onClick={() => setHero3DMode('twin')}
+                    className={`px-2 py-0.5 rounded ${hero3DMode === 'twin' ? 'bg-cyan-400 text-slate-950 font-bold' : 'text-slate-400'}`}
+                  >
+                    Buildings
+                  </button>
+                  <button
+                    onClick={() => setHero3DMode('earth')}
+                    className={`px-2 py-0.5 rounded ${hero3DMode === 'earth' ? 'bg-cyan-400 text-slate-950 font-bold' : 'text-slate-400'}`}
+                  >
+                    Earth
+                  </button>
+                </div>
+              </div>
+
+              <div className="h-56 relative bg-[#080b10]">
+                <Suspense fallback={<CanvasLoadingFallback text="Loading Telemetry 3D..." />}>
+                  <CanvasContainer
+                    camera={hero3DMode === 'earth' ? { position: [0, 0.2, 3.2], fov: 44 } : { position: [0, 2.5, 4.2], fov: 48 }}
+                  >
+                    {hero3DMode === 'twin' ? (
+                      <DashboardTwin3D
+                        buildings={buildings}
+                        totalEmissions={grossKg}
+                        totalEnergy={totalElecKwh}
+                        onBuildingSelect={(bId) => navigate(`/campus?building=${bId}`)}
+                      />
+                    ) : (
+                      <>
+                        <ambientLight intensity={0.45} />
+                        <directionalLight position={[5, 6, 5]} intensity={1.0} />
+                        <Earth3D scale={1.15} rotationSpeed={0.0018} showAtmosphere={true} showTelemetryRings={true} />
+                      </>
+                    )}
+                  </CanvasContainer>
+                </Suspense>
+              </div>
+            </div>
+
+            {/* Active Anomaly Feed */}
+            <div className="bg-[#131820] border border-slate-800 rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-xs font-bold text-white flex items-center gap-1.5 font-space">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                  Anomaly Feed ({anomalies.length})
+                </span>
+                <span className="text-[10px] font-mono text-amber-400">STATISTICAL</span>
+              </div>
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {anomalies.length > 0 ? (
+                  anomalies.map((a) => (
+                    <div key={a.id} className="p-2.5 rounded bg-[#0c0f14] border border-amber-500/25 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between font-mono">
+                        <span className="text-white font-semibold">{a.building_name || 'Campus Facility'}</span>
+                        <span className="text-amber-300 font-bold">+{a.percentage_change || a.percentage_deviation || 0}%</span>
+                      </div>
+                      <p className="text-slate-400 leading-snug">{a.alert_description || a.description}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-[11px] font-mono text-slate-500 text-center py-3">
+                    All metered baselines within statistical bounds.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ── ACTION TRACKER & SUSTAINABILITY TARGETS ──────────────── */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Action Tracker */}
+          <div className="bg-[#131820] border border-slate-800 rounded-lg p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2 font-space">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                Decarbonization Action Queue
+              </h3>
+              <button
+                onClick={handleRunFollowupAnalysis}
+                disabled={isAnalyzingFollowup}
+                className="px-2.5 py-1 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[10px] font-mono hover:bg-cyan-500/25"
+              >
+                {isAnalyzingFollowup ? 'Comparing...' : 'AI Follow-Up'}
+              </button>
+            </div>
+
+            {followupAnalysis && (
+              <div className="p-3 rounded bg-[#0c0f14] border border-cyan-500/30 text-[11px] text-slate-200 whitespace-pre-line">
+                <span className="text-[10px] font-mono text-cyan-400 block mb-1 uppercase">
+                  Longitudinal Comparison ({followupAnalysis.provider})
+                </span>
+                {followupAnalysis.analysis}
               </div>
             )}
-          </div>
-        </div>
 
-        {/* Sustainability Action Tracker */}
-        <div className="glass-card p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-bold text-white">Sustainability Action Tracker</h3>
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              {actions.slice(0, 6).map((action) => (
+                <div
+                  key={action.id}
+                  className="p-3 rounded bg-[#0c0f14] border border-slate-800 flex items-start justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1 flex-1">
+                    <div className="font-semibold text-white">{action.title}</div>
+                    <select
+                      value={action.responsible_department || 'Facilities & Energy Management'}
+                      onChange={(e) => handleAssignDept(action.id, e.target.value)}
+                      className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-[10px] text-slate-300 font-mono"
+                    >
+                      <option value="Facilities & Energy Management">Facilities & Energy</option>
+                      <option value="Campus Fleet Operations">Campus Fleet Ops</option>
+                      <option value="Dining Services & Auxiliary Operations">Dining & Organics</option>
+                      <option value="Campus IT & Smart Grid Operations">Smart Grid Ops</option>
+                    </select>
+                  </div>
+                  <button
+                    onClick={() => handleActionStatusChange(action.id, action.status)}
+                    className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold border shrink-0 ${
+                      action.status === 'Completed'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : action.status === 'In Progress'
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {action.status || 'Planned'}
+                  </button>
+                </div>
+              ))}
             </div>
-            <span className="text-[10px] font-mono text-slate-400">Click badge to cycle status</span>
           </div>
 
-          <div className="space-y-3 max-h-80 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-800 pr-1">
-            {actions.slice(0, 4).map((action) => (
-              <div
-                key={action.id}
-                className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-emerald-500/30 transition-all text-xs flex items-start justify-between gap-3"
+          {/* Sustainability Targets */}
+          <div className="bg-[#131820] border border-slate-800 rounded-lg p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2 font-space">
+                <TrendingDown className="w-4 h-4 text-emerald-400" />
+                Institutional Targets ({targets.length})
+              </h3>
+              <button
+                onClick={() => setShowTargetForm(!showTargetForm)}
+                className="px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono"
               >
-                <div className="space-y-1 flex-1">
-                  <div className="font-semibold text-white leading-tight">{action.title}</div>
-                  <div className="text-[10px] text-slate-400 font-mono flex items-center gap-2">
-                    <span>Dept: {action.responsible_department || 'Facilities & Operations'}</span>
-                    <span>•</span>
-                    <span className="text-emerald-400">{action.expected_benefit?.slice(0, 45) || 'Carbon reduction'}...</span>
+                {showTargetForm ? 'Close' : '+ Add Target'}
+              </button>
+            </div>
+
+            {showTargetForm && (
+              <form onSubmit={handleCreateTarget} className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 rounded bg-[#0c0f14] border border-slate-700 text-xs font-mono">
+                <input
+                  type="text"
+                  required
+                  placeholder="Target milestone..."
+                  value={newTargetDesc}
+                  onChange={(e) => setNewTargetDesc(e.target.value)}
+                  className="sm:col-span-2 bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={newTargetPct}
+                  onChange={(e) => setNewTargetPct(Number(e.target.value))}
+                  className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="date"
+                    value={newTargetDeadline}
+                    onChange={(e) => setNewTargetDeadline(e.target.value)}
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-white text-[10px]"
+                  />
+                  <button type="submit" className="px-2.5 py-1.5 rounded bg-emerald-500 text-slate-950 font-bold">
+                    Save
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+              {targets.map((t) => (
+                <div key={t.id} className="p-3 rounded bg-[#0c0f14] border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">{t.target_description}</span>
+                    <span className="text-[10px] font-mono text-emerald-300 font-bold shrink-0">
+                      {t.current_progress_percentage}%
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.min(100, Math.max(0, t.current_progress_percentage || 0))}%` }}
+                      transition={{ duration: 0.7 }}
+                      className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400"
+                    />
+                  </div>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                    <span>Goal: {Number(t.target_emissions_kg).toLocaleString()} kg (-{t.target_reduction_percentage}%)</span>
+                    <span>Due {String(t.deadline).slice(0, 10)}</span>
                   </div>
                 </div>
-
-                <button
-                  onClick={() => handleActionStatusChange(action.id, action.status)}
-                  className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 border transition-all ${
-                    action.status === 'Completed'
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : action.status === 'In Progress'
-                      ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                  }`}
-                  title="Click to toggle status"
-                >
-                  {action.status || 'Planned'}
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* ── MONITORED BUILDINGS DIRECTORY ────────────────────────────── */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-white">Monitored Facilities Directory</h2>
-            <p className="text-xs text-slate-400 font-mono">
-              Live meter sync for all 10 campus structures
-            </p>
-          </div>
-          <Link
-            to="/campus"
-            className="text-xs font-mono text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
-          >
-            <span>Launch 3D Digital Twin</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          {buildings.map((b) => (
-            <div
-              key={b.id}
-              onClick={() => navigate(`/campus?building=${b.id}`)}
-              className="glass-card p-4 cursor-pointer hover:border-emerald-400 transition-all group"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                  {b.type}
-                </span>
-                <span
-                  className={`text-xs font-bold font-mono ${
-                    b.sustainability_score >= 75 ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {b.sustainability_score}/100
-                </span>
-              </div>
-              <h4 className="text-sm font-bold text-white group-hover:text-emerald-300 transition-colors truncate">
-                {b.name}
-              </h4>
-              <div className="mt-3 flex items-center justify-between text-xs text-slate-400 font-mono">
-                <span>{b.floors} Floors</span>
-                <span className="text-emerald-400">
-                  {b.latest_electricity ? `${Number(b.latest_electricity).toLocaleString()} kWh` : '12,000 kWh'}
-                </span>
-              </div>
+              ))}
             </div>
-          ))}
+          </div>
+        </div>
+
+        {/* ── COMPACT FACILITIES TELEMETRY TABLE ───────────────────── */}
+        <div className="bg-[#131820] border border-slate-800 rounded-lg p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold text-white font-space">Monitored Campus Facilities ({buildings.length})</h2>
+            <span className="text-[10px] font-mono text-slate-400">Click any row to inspect in 3D Map</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="text-slate-400 border-b border-slate-800 bg-[#0c0f14]">
+                <tr>
+                  <th className="py-2.5 px-3">Facility</th>
+                  <th className="py-2.5 px-3">Category</th>
+                  <th className="py-2.5 px-3">Area (sq ft)</th>
+                  <th className="py-2.5 px-3">Latest Meter</th>
+                  <th className="py-2.5 px-3 text-right">Green Score</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {buildings.map((b) => (
+                  <tr
+                    key={b.id}
+                    onClick={() => navigate(`/campus?building=${b.id}`)}
+                    className="hover:bg-cyan-500/5 cursor-pointer transition-colors"
+                  >
+                    <td className="py-2.5 px-3 font-semibold text-white">{b.name}</td>
+                    <td className="py-2.5 px-3 capitalize text-slate-400">{b.type}</td>
+                    <td className="py-2.5 px-3 text-slate-300">{Number(b.area_sqft || 0).toLocaleString()}</td>
+                    <td className="py-2.5 px-3 text-cyan-300">
+                      {b.latest_electricity !== null && b.latest_electricity !== undefined
+                        ? `${Number(b.latest_electricity).toLocaleString()} kWh`
+                        : 'Meter Pending'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold text-emerald-400">{b.sustainability_score}/100</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
