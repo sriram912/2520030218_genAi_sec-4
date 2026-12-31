@@ -1,0 +1,4 @@
+Technique,Total Questions,Full Keyword Matches,Average Score (%)
+Zero-shot,30,6,63.89
+Few-shot,30,6,60.28
+Role prompting,30,9,66.67
